@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { Suspense, lazy, useMemo } from "react";
 import { Link } from "react-router-dom";
 import { formatDistanceToNow } from "date-fns";
 import {
@@ -26,8 +26,13 @@ import {
   TableSkeleton,
 } from "@/components/common/Skeletons";
 import { LeadStatusBadge, SourceBadge, TripTypeBadge } from "@/components/common/StatusBadge";
-import { DashboardCharts } from "@/components/dashboard/DashboardCharts";
 import { formatCurrency, formatPax, getInitials, isSameDay } from "@/utils/crmHelpers";
+
+const DashboardCharts = lazy(() =>
+  import("@/components/dashboard/DashboardCharts").then((m) => ({
+    default: m.DashboardCharts,
+  })),
+);
 
 export default function DashboardPage() {
   const { leads, bookings, quotations, teamMembers, settings } = useCrm();
@@ -243,7 +248,9 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      <DashboardCharts leads={leads} />
+      <Suspense fallback={<ChartSkeleton />}>
+        <DashboardCharts leads={leads} />
+      </Suspense>
 
       {/* Recent Enquiries + Consultant Performance */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

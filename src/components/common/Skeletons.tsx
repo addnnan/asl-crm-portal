@@ -134,3 +134,29 @@ export function LeadProfileSkeleton() {
     </div>
   );
 }
+
+export function PageFallbackSkeleton() {
+  return (
+    <div className="p-6 md:p-8 max-w-[1440px] mx-auto space-y-6 animate-in fade-in duration-200">
+      <div className="space-y-2">
+        <Skeleton className="h-8 w-56" />
+        <Skeleton className="h-4 w-80" />
+      </div>
+      <StatCardsSkeleton count={4} />
+      <div className="bg-card border border-border/60 rounded-xl">
+        <TableSkeleton rows={5} />
+      </div>
+    </div>
+  );
+}
+
+export function FullScreenFallback() {
+  return (
+    <div className="min-h-screen bg-background flex items-center justify-center p-6">
+      <div className="flex flex-col items-center gap-3 text-center">
+        <div className="w-9 h-9 rounded-full border-2 border-primary/30 border-t-primary animate-spin" />
+        <p className="text-xs font-medium text-muted-foreground">Loading ASL Tours CRM...</p>
+      </div>
+    </div>
+  );
+}
