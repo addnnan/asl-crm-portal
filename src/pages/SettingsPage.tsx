@@ -10,6 +10,7 @@ import {
   Layers,
   MapPin,
   MessageCircle,
+  Palette,
   Plus,
   RotateCcw,
   Save,
@@ -17,6 +18,7 @@ import {
   Shield,
   User as UserIcon,
 } from "lucide-react";
+import { CustomizationPanel } from "@/components/settings/CustomizationPanel";
 import { useAuth } from "@/context/AuthContext";
 import { useCrm } from "@/context/CrmContext";
 import { useTheme } from "@/context/ThemeContext";
@@ -54,7 +56,6 @@ const ROLE_MATRIX = [
 export default function SettingsPage() {
   const { user, updateCurrentUser, hasPermission } = useAuth();
   const { settings, updateSettings, updateTeamMember, resetDemoData } = useCrm();
-  const { theme, setTheme, sidebarMode, setSidebarMode } = useTheme();
   const { toast } = useToast();
 
   const isAdmin = hasPermission("manage_settings_system");
@@ -240,6 +241,9 @@ export default function SettingsPage() {
               <TabsTrigger value="general" className="rounded-lg gap-1.5 shrink-0 data-[state=active]:bg-card">
                 <SettingsIcon className="w-3.5 h-3.5" /> General
               </TabsTrigger>
+              <TabsTrigger value="customization" className="rounded-lg gap-1.5 shrink-0 data-[state=active]:bg-card">
+                <Palette className="w-3.5 h-3.5" /> Customization
+              </TabsTrigger>
               <TabsTrigger value="statuses" className="rounded-lg gap-1.5 shrink-0 data-[state=active]:bg-card">
                 <Layers className="w-3.5 h-3.5" /> Lead Statuses
               </TabsTrigger>
@@ -408,48 +412,6 @@ export default function SettingsPage() {
                 </div>
                 <div className="flex items-center justify-between p-3.5 rounded-xl bg-background/40 border border-border/50">
                   <div>
-                    <p className="text-sm font-medium">Appearance Theme</p>
-                    <p className="text-xs text-muted-foreground">
-                      Choose between Dark OPS mode and Clean Light mode.
-                    </p>
-                  </div>
-                  <Select value={theme} onValueChange={(v) => setTheme(v as "dark" | "light")}>
-                    <SelectTrigger className="w-[160px] bg-background/60">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="dark">Dark Mode</SelectItem>
-                      <SelectItem value="light">Light Mode</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="flex items-center justify-between p-3.5 rounded-xl bg-background/40 border border-border/50">
-                  <div>
-                    <p className="text-sm font-medium">Sidebar Width</p>
-                    <p className="text-xs text-muted-foreground">
-                      Compact mode shows icons only and expands smoothly on hover.
-                    </p>
-                  </div>
-                  <Select
-                    value={sidebarMode}
-                    onValueChange={(v) => {
-                      setSidebarMode(v as "expanded" | "compact");
-                      toast({
-                        title: `Sidebar set to ${v === "compact" ? "Compact (Icons Only)" : "Full Width"}`,
-                      });
-                    }}
-                  >
-                    <SelectTrigger className="w-[180px] bg-background/60">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="expanded">Full Width</SelectItem>
-                      <SelectItem value="compact">Compact (Icons Only)</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="flex items-center justify-between p-3.5 rounded-xl bg-background/40 border border-border/50">
-                  <div>
                     <p className="text-sm font-medium">Auto-assign incoming leads</p>
                     <p className="text-xs text-muted-foreground">
                       Distribute simulated Meta & WhatsApp leads to active sales executives.
@@ -468,6 +430,11 @@ export default function SettingsPage() {
               </form>
             </CardContent>
           </Card>
+        </TabsContent>
+
+        {/* 2b. Application Customization */}
+        <TabsContent value="customization" className="outline-none">
+          <CustomizationPanel />
         </TabsContent>
 
         {/* 3. Lead Statuses */}

@@ -38,6 +38,7 @@ import {
 import { useCrm } from "@/context/CrmContext";
 import { useAuth } from "@/context/AuthContext";
 import { useTheme } from "@/context/ThemeContext";
+import { EnabledModulesConfig } from "@/types/customization";
 import { getInitials } from "@/utils/crmHelpers";
 
 interface NavItem {
@@ -46,13 +47,14 @@ interface NavItem {
   icon: typeof LayoutDashboard;
   badge?: number;
   badgeTone?: "primary" | "destructive";
+  featureKey?: keyof EnabledModulesConfig | "howItWorks";
 }
 
 export function AppSidebar() {
   const { pathname } = useLocation();
   const { conversations, tasks, quotations, bookings, invoices, settings } = useCrm();
   const { user } = useAuth();
-  const { sidebarMode } = useTheme();
+  const { sidebarMode, globalUi } = useTheme();
   const { isMobile } = useSidebar();
   const [isHovered, setIsHovered] = useState(false);
 
@@ -66,25 +68,32 @@ export function AppSidebar() {
   const confirmedBookings = bookings.filter((b) => b.bookingStatus !== "Cancelled").length;
   const unpaidInvoices = invoices.filter((i) => i.balanceDue > 0).length;
 
-  const groups: Array<{ label: string; items: NavItem[] }> = [
+  const isEnabled = (key?: NavItem["featureKey"]) => {
+    if (!key) return true;
+    if (key === "howItWorks") return globalUi.enableHowItWorks;
+    return globalUi.enabledModules[key];
+  };
+
+  const rawGroups: Array<{ label: string; items: NavItem[] }> = [
     {
       label: "Overview",
       items: [
         { title: "Dashboard", href: "/", icon: LayoutDashboard },
-        { title: "Reports & Analytics", href: "/reports", icon: BarChart3 },
-        { title: "Audit Trail", href: "/audit-log", icon: History },
+        { title: "Reports & Analytics", href: "/reports", icon: BarChart3, featureKey: "reports" },
+        { title: "Audit Trail", href: "/audit-log", icon: History, featureKey: "auditLog" },
       ],
     },
     {
       label: "Enquiries & Customers",
       items: [
         { title: "Enquiries (Leads)", href: "/leads", icon: Users },
-        { title: "Customer Database", href: "/customers", icon: Contact },
-        { title: "Sales Pipeline", href: "/pipeline", icon: Kanban },
+        { title: "Customer Database", href: "/customers", icon: Contact, featureKey: "customers" },
+        { title: "Sales Pipeline", href: "/pipeline", icon: Kanban, featureKey: "pipeline" },
         {
           title: "Inbox & WhatsApp",
           href: "/inbox",
           icon: Inbox,
+          featureKey: "inbox",
           badge: unreadMessages > 0 ? unreadMessages : undefined,
           badgeTone: "primary",
         },
@@ -92,6 +101,7 @@ export function AppSidebar() {
           title: "Follow-ups",
           href: "/tasks",
           icon: CheckSquare,
+          featureKey: "tasks",
           badge: overdueTasks > 0 ? overdueTasks : undefined,
           badgeTone: "destructive",
         },
@@ -100,12 +110,13 @@ export function AppSidebar() {
     {
       label: "Travel Operations",
       items: [
-        { title: "Tour Packages", href: "/packages", icon: Compass },
-        { title: "AI Itinerary Builder", href: "/itineraries", icon: Wand2 },
+        { title: "Tour Packages", href: "/packages", icon: Compass, featureKey: "packages" },
+        { title: "AI Itinerary Builder", href: "/itineraries", icon: Wand2, featureKey: "itineraries" },
         {
           title: "Quotations & Costing",
           href: "/quotations",
           icon: FileText,
+          featureKey: "quotations",
           badge: activeQuotes > 0 ? activeQuotes : undefined,
           badgeTone: "primary",
         },
@@ -113,24 +124,26 @@ export function AppSidebar() {
           title: "Bookings & Ops",
           href: "/bookings",
           icon: Briefcase,
+          featureKey: "bookings",
           badge: confirmedBookings > 0 ? confirmedBookings : undefined,
           badgeTone: "primary",
         },
-        { title: "Voucher Generator", href: "/vouchers", icon: FileCheck2 },
+        { title: "Voucher Generator", href: "/vouchers", icon: FileCheck2, featureKey: "vouchers" },
         {
           title: "Invoices & Billing",
           href: "/invoices",
           icon: Receipt,
+          featureKey: "invoices",
           badge: unpaidInvoices > 0 ? unpaidInvoices : undefined,
           badgeTone: "primary",
         },
-        { title: "Hotels & Suppliers", href: "/suppliers", icon: Building2 },
+        { title: "Hotels & Suppliers", href: "/suppliers", icon: Building2, featureKey: "suppliers" },
       ],
     },
     {
       label: "Growth & Team",
       items: [
-        { title: "Campaigns & Sources", href: "/campaigns", icon: Megaphone },
+        { title: "Campaigns & Sources", href: "/campaigns", icon: Megaphone, featureKey: "campaigns" },
         { title: "Team Management", href: "/team", icon: UserCheck },
       ],
     },
@@ -138,10 +151,19 @@ export function AppSidebar() {
       label: "Configuration & Guide",
       items: [
         { title: "Settings", href: "/settings", icon: Settings },
-        { title: "How It Works", href: "/how-it-works", icon: BookOpen },
+        {
+          title: globalUi.labels.howItWorksButton || "How It Works",
+          href: "/how-it-works",
+          icon: BookOpen,
+          featureKey: "howItWorks",
+        },
       ],
     },
   ];
+
+  const groups: Array<{ label: string; items: NavItem[] }> = rawGroups
+    .map((g) => ({ ...g, items: g.items.filter((it) => isEnabled(it.featureKey)) }))
+    .filter((g) => g.items.length > 0);
 
   return (
     <Sidebar
@@ -170,7 +192,7 @@ export function AppSidebar() {
                 {settings.workspaceName || "Travel"}
               </span>
               <span className="text-[10px] uppercase tracking-widest text-primary font-semibold mt-1 truncate">
-                Tour & Travel OPS
+                {globalUi.labels.sidebarSubtitle || "Tour & Travel OPS"}
               </span>
             </div>
           )}
@@ -231,7 +253,9 @@ export function AppSidebar() {
                             )}
                           </span>
 
-                          {item.badge !== undefined && !isVisualCompact && (
+                          {globalUi.elements.showSidebarBadges &&
+                            item.badge !== undefined &&
+                            !isVisualCompact && (
                             <span
                               className={`ml-2 px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded-full shrink-0 ${
                                 item.badgeTone === "destructive"
@@ -243,7 +267,9 @@ export function AppSidebar() {
                             </span>
                           )}
 
-                          {item.badge !== undefined && isVisualCompact && (
+                          {globalUi.elements.showSidebarBadges &&
+                            item.badge !== undefined &&
+                            isVisualCompact && (
                             <span
                               className={`absolute top-1.5 right-1.5 w-2 h-2 rounded-full ${
                                 item.badgeTone === "destructive" ? "bg-red-500" : "bg-primary"
