@@ -63,7 +63,7 @@ export function TopNavbar({ onQuickAddLead }: { onQuickAddLead: () => void }) {
   const navigate = useNavigate();
   const { user, logout, switchRoleDemo } = useAuth();
   const { tasks, conversations, getLeadById } = useCrm();
-  const { theme, toggleTheme, sidebarMode } = useTheme();
+  const { theme, toggleTheme, sidebarMode, globalUi } = useTheme();
   const { toast } = useToast();
 
   const pageTitle = pathname.startsWith("/leads/")
@@ -85,7 +85,7 @@ export function TopNavbar({ onQuickAddLead }: { onQuickAddLead: () => void }) {
   };
 
   return (
-    <header className="h-16 border-b border-border/50 bg-background/80 backdrop-blur-md sticky top-0 z-20 px-4 md:px-6 flex items-center justify-between gap-4">
+    <header className="h-16 border-b border-border/50 bg-[var(--header-bg,hsl(var(--background)/0.8))] text-[var(--header-fg,hsl(var(--foreground)))] backdrop-blur-md sticky top-0 z-20 px-4 md:px-6 flex items-center justify-between gap-4 transition-colors">
       <div className="flex items-center gap-3 min-w-0">
         <Tooltip>
           <TooltipTrigger asChild>
@@ -99,8 +99,8 @@ export function TopNavbar({ onQuickAddLead }: { onQuickAddLead: () => void }) {
         </Tooltip>
         <div className="h-5 w-px bg-border/60 hidden sm:block" />
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-foreground truncate">{pageTitle}</h2>
-          <p className="text-[11px] text-muted-foreground hidden md:block">
+          <h2 className="text-sm font-semibold truncate">{pageTitle}</h2>
+          <p className="crm-help-text text-[11px] opacity-75 hidden md:block">
             Holiday enquiries, itineraries, quotations & confirmed travel bookings
           </p>
         </div>
@@ -110,26 +110,30 @@ export function TopNavbar({ onQuickAddLead }: { onQuickAddLead: () => void }) {
         <Button
           size="sm"
           onClick={onQuickAddLead}
-          className="bg-primary text-primary-foreground shadow-md shadow-primary/20 hover:shadow-primary/30 h-9"
+          className="shadow-md shadow-primary/20 hover:shadow-primary/30 h-9"
         >
           <Plus className="w-4 h-4 sm:mr-1.5" />
-          <span className="hidden sm:inline">Add Enquiry</span>
+          <span className="hidden sm:inline">{globalUi.labels.addEnquiryButton || "Add Enquiry"}</span>
         </Button>
 
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => navigate("/how-it-works")}
-              className="h-9 bg-card/70 border-border/60"
-            >
-              <BookOpen className="w-4 h-4 sm:mr-1.5 text-primary" />
-              <span className="hidden lg:inline text-xs">How It Works</span>
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Open Interactive CRM User Guide</TooltipContent>
-        </Tooltip>
+        {globalUi.enableHowItWorks && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigate("/how-it-works")}
+                className="h-9 bg-card/70 border-border/60"
+              >
+                <BookOpen className="w-4 h-4 sm:mr-1.5 text-primary" />
+                <span className="hidden lg:inline text-xs">
+                  {globalUi.labels.howItWorksButton || "How It Works"}
+                </span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Open Interactive CRM User Guide</TooltipContent>
+          </Tooltip>
+        )}
 
         <Tooltip>
           <TooltipTrigger asChild>

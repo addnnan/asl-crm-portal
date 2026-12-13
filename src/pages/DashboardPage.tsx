@@ -19,6 +19,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Progress } from "@/components/ui/progress";
 import { useCrm } from "@/context/CrmContext";
 import { useAuth } from "@/context/AuthContext";
+import { useTheme } from "@/context/ThemeContext";
 import { useSimulatedLoading } from "@/hooks/useSimulatedLoading";
 import {
   ChartSkeleton,
@@ -37,7 +38,9 @@ const DashboardCharts = lazy(() =>
 export default function DashboardPage() {
   const { leads, bookings, quotations, teamMembers, settings } = useCrm();
   const { user } = useAuth();
+  const { globalUi } = useTheme();
   const isLoading = useSimulatedLoading(320);
+  const widgets = globalUi.dashboardWidgets;
 
   const metrics = useMemo(() => {
     const total = leads.length;
@@ -130,25 +133,31 @@ export default function DashboardPage() {
     <div className="p-6 md:p-8 max-w-[1440px] mx-auto space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold text-foreground tracking-tight">Travel CRM Dashboard</h1>
-          <p className="text-muted-foreground mt-1 text-sm">
+          <h1 className="text-3xl font-bold text-foreground tracking-tight">
+            {globalUi.labels.dashboardTitle || "Travel CRM Dashboard"}
+          </h1>
+          <p className="crm-help-text text-muted-foreground mt-1 text-sm">
             Welcome back, <span className="text-foreground font-medium">{user?.name}</span>. Overview
             of holiday enquiries, active quotations, and confirmed tour bookings.
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          <Link
-            to="/packages"
-            className="px-3.5 py-2 text-xs font-medium rounded-lg border border-border/60 bg-card hover:bg-muted/40 transition-colors"
-          >
-            Tour Packages
-          </Link>
-          <Link
-            to="/bookings"
-            className="px-3.5 py-2 text-xs font-medium rounded-lg border border-border/60 bg-card hover:bg-muted/40 transition-colors"
-          >
-            Bookings ({metrics.bookingsCount})
-          </Link>
+          {globalUi.enabledModules.packages && (
+            <Link
+              to="/packages"
+              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-border/60 bg-card hover:bg-muted/40 transition-colors"
+            >
+              Tour Packages
+            </Link>
+          )}
+          {globalUi.enabledModules.bookings && (
+            <Link
+              to="/bookings"
+              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-border/60 bg-card hover:bg-muted/40 transition-colors"
+            >
+              Bookings ({metrics.bookingsCount})
+            </Link>
+          )}
           <Link
             to="/leads"
             className="px-3.5 py-2 text-xs font-medium rounded-lg bg-primary/15 text-primary border border-primary/25 hover:bg-primary/25 transition-colors"
@@ -159,7 +168,7 @@ export default function DashboardPage() {
       </div>
 
       {/* Primary KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+      {widgets.primaryKpis && <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
         <Card className="glass-panel border-l-4 border-l-blue-500">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">Total Enquiries</CardTitle>
@@ -214,10 +223,10 @@ export default function DashboardPage() {
             </p>
           </CardContent>
         </Card>
-      </div>
+      </div>}
 
       {/* Secondary Compact Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      {widgets.secondaryStrip && <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-card/70 border border-border/50 rounded-xl px-4 py-3 flex items-center justify-between">
           <div>
             <p className="text-xs text-muted-foreground">New Enquiries Today</p>
@@ -246,15 +255,18 @@ export default function DashboardPage() {
           </div>
           <XCircle className="w-4 h-4 text-red-400" />
         </div>
-      </div>
+      </div>}
 
-      <Suspense fallback={<ChartSkeleton />}>
-        <DashboardCharts leads={leads} />
-      </Suspense>
+      {widgets.charts && (
+        <Suspense fallback={<ChartSkeleton />}>
+          <DashboardCharts leads={leads} />
+        </Suspense>
+      )}
 
       {/* Recent Enquiries + Consultant Performance */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <Card className="lg:col-span-7 bg-card border-border/60 shadow-xl shadow-black/10 overflow-hidden">
+      {(widgets.recentLeads || widgets.salesPerformance) && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {widgets.recentLeads && <Card className={`${widgets.salesPerformance ? "lg:col-span-7" : "lg:col-span-12"} bg-card border-border/60 shadow-xl shadow-black/10 overflow-hidden`}>
           <CardHeader className="flex flex-row items-center justify-between border-b border-border/50 bg-muted/20 py-4">
             <div>
               <CardTitle className="text-base font-semibold">Recent Travel Enquiries</CardTitle>
@@ -313,9 +325,9 @@ export default function DashboardPage() {
               </tbody>
             </table>
           </div>
-        </Card>
+        </Card>}
 
-        <Card className="lg:col-span-5 glass-panel border-border/60">
+        {widgets.salesPerformance && <Card className={`${widgets.recentLeads ? "lg:col-span-5" : "lg:col-span-12"} glass-panel border-border/60`}>
           <CardHeader className="pb-3 border-b border-border/50">
             <div className="flex items-center justify-between">
               <div>
@@ -350,11 +362,12 @@ export default function DashboardPage() {
               </div>
             ))}
           </CardContent>
-        </Card>
+        </Card>}
       </div>
+      )}
 
       {/* Recent Activities */}
-      <Card className="bg-card border-border/60">
+      {widgets.recentActivities && <Card className="bg-card border-border/60">
         <CardHeader className="pb-3 border-b border-border/50">
           <CardTitle className="text-base font-semibold flex items-center gap-2">
             <Activity className="w-4 h-4 text-primary" />
@@ -389,7 +402,7 @@ export default function DashboardPage() {
             ))}
           </div>
         </CardContent>
-      </Card>
+      </Card>}
     </div>
   );
 }

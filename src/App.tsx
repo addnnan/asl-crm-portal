@@ -4,9 +4,10 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider } from "@/context/AuthContext";
 import { CrmProvider } from "@/context/CrmContext";
-import { ThemeProvider } from "@/context/ThemeContext";
+import { ThemeProvider, useTheme } from "@/context/ThemeContext";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { FullScreenFallback } from "@/components/common/Skeletons";
+import { EnabledModulesConfig } from "@/types/customization";
 
 const LoginPage = lazy(() => import("@/pages/LoginPage"));
 const DashboardPage = lazy(() => import("@/pages/DashboardPage"));
@@ -31,36 +32,61 @@ const SettingsPage = lazy(() => import("@/pages/SettingsPage"));
 const HowItWorksPage = lazy(() => import("@/pages/HowItWorksPage"));
 const NotFoundPage = lazy(() => import("@/pages/NotFoundPage"));
 
+function ModuleGate({
+  moduleKey,
+  children,
+}: {
+  moduleKey: keyof EnabledModulesConfig | "howItWorks";
+  children: React.ReactNode;
+}) {
+  const { globalUi } = useTheme();
+  const enabled =
+    moduleKey === "howItWorks"
+      ? globalUi.enableHowItWorks
+      : globalUi.enabledModules[moduleKey];
+  if (!enabled) {
+    return <Navigate to="/" replace />;
+  }
+  return <>{children}</>;
+}
+
 function App() {
   return (
-    <ThemeProvider>
-      <AuthProvider>
+    <AuthProvider>
+      <ThemeProvider>
         <CrmProvider>
           <TooltipProvider>
             <BrowserRouter>
               <Suspense fallback={<FullScreenFallback />}>
                 <Routes>
                   <Route path="/login" element={<LoginPage />} />
-                  <Route path="/how-it-works" element={<HowItWorksPage />} />
+                  <Route
+                    path="/how-it-works"
+                    element={
+                      <ModuleGate moduleKey="howItWorks">
+                        <HowItWorksPage />
+                      </ModuleGate>
+                    }
+                  />
                   <Route element={<AppLayout />}>
                     <Route path="/" element={<DashboardPage />} />
                     <Route path="/leads" element={<LeadsPage />} />
                     <Route path="/leads/:id" element={<LeadDetailPage />} />
-                    <Route path="/customers" element={<CustomersPage />} />
-                    <Route path="/pipeline" element={<PipelinePage />} />
-                    <Route path="/inbox" element={<InboxPage />} />
-                    <Route path="/tasks" element={<TasksPage />} />
-                    <Route path="/packages" element={<PackagesPage />} />
-                    <Route path="/itineraries" element={<ItinerariesPage />} />
-                    <Route path="/quotations" element={<QuotationsPage />} />
-                    <Route path="/bookings" element={<BookingsPage />} />
-                    <Route path="/vouchers" element={<VouchersPage />} />
-                    <Route path="/invoices" element={<InvoicesPage />} />
-                    <Route path="/suppliers" element={<SuppliersPage />} />
-                    <Route path="/campaigns" element={<CampaignsPage />} />
+                    <Route path="/customers" element={<ModuleGate moduleKey="customers"><CustomersPage /></ModuleGate>} />
+                    <Route path="/pipeline" element={<ModuleGate moduleKey="pipeline"><PipelinePage /></ModuleGate>} />
+                    <Route path="/inbox" element={<ModuleGate moduleKey="inbox"><InboxPage /></ModuleGate>} />
+                    <Route path="/tasks" element={<ModuleGate moduleKey="tasks"><TasksPage /></ModuleGate>} />
+                    <Route path="/packages" element={<ModuleGate moduleKey="packages"><PackagesPage /></ModuleGate>} />
+                    <Route path="/itineraries" element={<ModuleGate moduleKey="itineraries"><ItinerariesPage /></ModuleGate>} />
+                    <Route path="/quotations" element={<ModuleGate moduleKey="quotations"><QuotationsPage /></ModuleGate>} />
+                    <Route path="/bookings" element={<ModuleGate moduleKey="bookings"><BookingsPage /></ModuleGate>} />
+                    <Route path="/vouchers" element={<ModuleGate moduleKey="vouchers"><VouchersPage /></ModuleGate>} />
+                    <Route path="/invoices" element={<ModuleGate moduleKey="invoices"><InvoicesPage /></ModuleGate>} />
+                    <Route path="/suppliers" element={<ModuleGate moduleKey="suppliers"><SuppliersPage /></ModuleGate>} />
+                    <Route path="/campaigns" element={<ModuleGate moduleKey="campaigns"><CampaignsPage /></ModuleGate>} />
                     <Route path="/team" element={<TeamPage />} />
-                    <Route path="/reports" element={<ReportsPage />} />
-                    <Route path="/audit-log" element={<AuditLogPage />} />
+                    <Route path="/reports" element={<ModuleGate moduleKey="reports"><ReportsPage /></ModuleGate>} />
+                    <Route path="/audit-log" element={<ModuleGate moduleKey="auditLog"><AuditLogPage /></ModuleGate>} />
                     <Route path="/settings" element={<SettingsPage />} />
                     <Route path="/dashboard" element={<Navigate to="/" replace />} />
                     <Route path="*" element={<NotFoundPage />} />
@@ -71,8 +97,8 @@ function App() {
             <Toaster />
           </TooltipProvider>
         </CrmProvider>
-      </AuthProvider>
-    </ThemeProvider>
+      </ThemeProvider>
+    </AuthProvider>
   );
 }
 

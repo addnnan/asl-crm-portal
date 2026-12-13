@@ -5,13 +5,13 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0" +
+  "crm-btn inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0" +
   " hover-elevate active-elevate-2",
   {
     variants: {
       variant: {
         default:
-          "bg-primary text-primary-foreground border border-primary/80 hover:bg-primary/90",
+          "bg-[var(--btn-bg,hsl(var(--primary)))] text-[var(--btn-fg,hsl(var(--primary-foreground)))] border border-[var(--btn-bg,hsl(var(--primary)/0.8))] hover:bg-[var(--btn-hover-bg,hsl(var(--primary)/0.9))]",
         destructive:
           "bg-destructive text-destructive-foreground border border-destructive/80 hover:bg-destructive/90",
         outline:

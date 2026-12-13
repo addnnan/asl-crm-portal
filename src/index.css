@@ -148,3 +148,40 @@
     @apply bg-card/95 backdrop-blur-md border border-border/80 shadow-sm dark:bg-card/80 dark:border-white/5 dark:shadow-xl;
   }
 }
+
+/* Global Customization Rules */
+html[data-button-style="sharp"] .crm-btn {
+  border-radius: 0.25rem;
+}
+html[data-button-style="rounded"] .crm-btn {
+  border-radius: 0.75rem;
+}
+html[data-button-style="pill"] .crm-btn {
+  border-radius: 9999px;
+}
+
+html[data-heading-scale="compact"] h1 {
+  font-size: 1.5rem;
+}
+html[data-heading-scale="large"] h1 {
+  font-size: 2.25rem;
+}
+
+html[data-density="compact"] main .glass-panel,
+html[data-density="compact"] main [class*="rounded-xl"] {
+  --density-pad: 0.75rem;
+}
+html[data-density="compact"] td,
+html[data-density="compact"] th {
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+html[data-density="spacious"] td,
+html[data-density="spacious"] th {
+  padding-top: 1.05rem;
+  padding-bottom: 1.05rem;
+}
+
+html[data-hide-help="true"] .crm-help-text {
+  display: none;
+}
