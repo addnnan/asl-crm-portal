@@ -1,8 +1,9 @@
-import React, { useState } from "react";
+import React, { Suspense, useState } from "react";
 import { Navigate, Outlet } from "react-router-dom";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { useAuth } from "@/context/AuthContext";
 import { useTheme } from "@/context/ThemeContext";
+import { PageFallbackSkeleton } from "@/components/common/Skeletons";
 import { AppSidebar } from "./AppSidebar";
 import { TopNavbar } from "./TopNavbar";
 import { LeadFormModal } from "@/components/leads/LeadFormModal";
@@ -32,7 +33,9 @@ export function AppLayout() {
         <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
           <TopNavbar onQuickAddLead={() => setQuickAddOpen(true)} />
           <main className="flex-1 overflow-y-auto relative">
-            <Outlet />
+            <Suspense fallback={<PageFallbackSkeleton />}>
+              <Outlet />
+            </Suspense>
           </main>
         </div>
       </div>

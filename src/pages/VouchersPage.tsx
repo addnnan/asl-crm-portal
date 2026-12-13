@@ -12,7 +12,6 @@ import {
 import { useCrm } from "@/context/CrmContext";
 import { useSimulatedLoading } from "@/hooks/useSimulatedLoading";
 import { Voucher, VoucherType } from "@/types/crm";
-import { exportVoucherPdf } from "@/utils/pdfExport";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -152,7 +151,8 @@ export default function VouchersPage() {
     setCreateOpen(false);
   };
 
-  const handlePrintPdf = (v: Voucher) => {
+  const handlePrintPdf = async (v: Voucher) => {
+    const { exportVoucherPdf } = await import("@/utils/pdfExport");
     exportVoucherPdf({
       voucher: v,
       company: settings.company,

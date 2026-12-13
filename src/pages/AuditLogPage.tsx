@@ -4,7 +4,6 @@ import { Download, History, Search, ShieldCheck } from "lucide-react";
 import { useCrm } from "@/context/CrmContext";
 import { useSimulatedLoading } from "@/hooks/useSimulatedLoading";
 import { AuditLogEntityType } from "@/types/crm";
-import { exportRowsToCsv } from "@/utils/pdfExport";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -64,7 +63,8 @@ export default function AuditLogPage() {
 
   const paginated = filtered.slice((page - 1) * pageSize, page * pageSize);
 
-  const handleExport = () => {
+  const handleExport = async () => {
+    const { exportRowsToCsv } = await import("@/utils/pdfExport");
     exportRowsToCsv(
       ["Timestamp", "Module", "Record", "Action", "Details", "Actor", "Role"],
       filtered.map((a) => [

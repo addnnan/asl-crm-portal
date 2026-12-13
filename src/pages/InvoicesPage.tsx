@@ -14,7 +14,6 @@ import { useCrm } from "@/context/CrmContext";
 import { useSimulatedLoading } from "@/hooks/useSimulatedLoading";
 import { Invoice, InvoiceStatus, PaymentMethod } from "@/types/crm";
 import { formatCurrency } from "@/utils/crmHelpers";
-import { exportInvoicePdf } from "@/utils/pdfExport";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -412,14 +411,15 @@ export default function InvoicesPage() {
                           variant="outline"
                           size="sm"
                           className="h-8 text-xs bg-background/60 border-border/60"
-                          onClick={() =>
+                          onClick={async () => {
+                            const { exportInvoicePdf } = await import("@/utils/pdfExport");
                             exportInvoicePdf({
                               invoice: inv,
                               currency: settings.currency,
                               company: settings.company,
                               terms: settings.documentTemplates?.invoiceTerms,
-                            })
-                          }
+                            });
+                          }}
                         >
                           <Printer className="w-3.5 h-3.5 mr-1" />
                           PDF
@@ -655,14 +655,15 @@ export default function InvoicesPage() {
               <DialogFooter>
                 <Button
                   variant="outline"
-                  onClick={() =>
+                  onClick={async () => {
+                    const { exportInvoicePdf } = await import("@/utils/pdfExport");
                     exportInvoicePdf({
                       invoice: activeDetailInv,
                       currency: settings.currency,
                       company: settings.company,
                       terms: settings.documentTemplates?.invoiceTerms,
-                    })
-                  }
+                    });
+                  }}
                 >
                   <Printer className="w-4 h-4 mr-2" />
                   Print / Download PDF

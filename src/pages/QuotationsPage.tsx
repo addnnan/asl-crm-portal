@@ -14,7 +14,6 @@ import { useCrm } from "@/context/CrmContext";
 import { useSimulatedLoading } from "@/hooks/useSimulatedLoading";
 import { Quotation } from "@/types/crm";
 import { formatCurrency, formatPax } from "@/utils/crmHelpers";
-import { exportQuotationPdf } from "@/utils/pdfExport";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -275,7 +274,8 @@ export default function QuotationsPage() {
                           variant="outline"
                           size="sm"
                           className="h-8 text-xs bg-background/60 border-border/60"
-                          onClick={() =>
+                          onClick={async () => {
+                            const { exportQuotationPdf } = await import("@/utils/pdfExport");
                             exportQuotationPdf({
                               quotation: qt,
                               currency: settings.currency,
@@ -284,8 +284,8 @@ export default function QuotationsPage() {
                               itinerary: qt.itineraryId
                                 ? itineraries.find((i) => i.id === qt.itineraryId)
                                 : null,
-                            })
-                          }
+                            });
+                          }}
                           title="Generate ASL customer PDF (internal cost hidden)"
                         >
                           <Printer className="w-3.5 h-3.5 mr-1" />
@@ -420,7 +420,8 @@ export default function QuotationsPage() {
               <DialogFooter className="gap-2">
                 <Button
                   variant="outline"
-                  onClick={() =>
+                  onClick={async () => {
+                    const { exportQuotationPdf } = await import("@/utils/pdfExport");
                     exportQuotationPdf({
                       quotation: previewQuote,
                       currency: settings.currency,
@@ -429,8 +430,8 @@ export default function QuotationsPage() {
                       itinerary: previewQuote.itineraryId
                         ? itineraries.find((i) => i.id === previewQuote.itineraryId)
                         : null,
-                    })
-                  }
+                    });
+                  }}
                 >
                   <Printer className="w-4 h-4 mr-1.5" />
                   ASL Customer PDF
