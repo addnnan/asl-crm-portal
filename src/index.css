@@ -1,0 +1,150 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --font-sans: 'Inter', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+
+    /* Clean Light Mode Palette */
+    --background: 220 20% 97%;
+    --foreground: 222 47% 11%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+    --card-border: 220 13% 88%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+    --popover-border: 220 13% 88%;
+
+    --primary: 217.2 91.2% 54%;
+    --primary-foreground: 0 0% 100%;
+    --primary-border: hsl(217.2 91.2% 48%);
+
+    --secondary: 220 14% 93%;
+    --secondary-foreground: 222 47% 14%;
+    --secondary-border: hsl(220 13% 84%);
+
+    --muted: 220 14% 94%;
+    --muted-foreground: 220 9% 43%;
+    --muted-border: hsl(220 13% 86%);
+
+    --accent: 220 14% 92%;
+    --accent-foreground: 222 47% 11%;
+    --accent-border: hsl(220 13% 84%);
+
+    --destructive: 0 78% 52%;
+    --destructive-foreground: 0 0% 100%;
+    --destructive-border: hsl(0 78% 46%);
+
+    --border: 220 13% 86%;
+    --input: 220 13% 86%;
+    --ring: 217.2 91.2% 54%;
+    --button-outline: hsl(220 13% 83%);
+
+    --radius: 0.5rem;
+
+    --sidebar: 0 0% 100%;
+    --sidebar-background: 0 0% 100%;
+    --sidebar-foreground: 222 25% 24%;
+    --sidebar-primary: 217.2 91.2% 54%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-primary-border: hsl(217.2 91.2% 48%);
+    --sidebar-accent: 220 16% 94%;
+    --sidebar-accent-foreground: 222 47% 11%;
+    --sidebar-accent-border: hsl(220 13% 88%);
+    --sidebar-border: 220 13% 90%;
+    --sidebar-ring: 217.2 91.2% 54%;
+  }
+
+  .dark {
+    /* Professional Dark Mode Palette */
+    --background: 240 10% 4%; /* very dark gray/black */
+    --foreground: 0 0% 98%;
+
+    --card: 240 10% 8%;
+    --card-foreground: 0 0% 98%;
+    --card-border: 240 10% 16%;
+
+    --popover: 240 10% 8%;
+    --popover-foreground: 0 0% 98%;
+    --popover-border: 240 10% 16%;
+
+    --primary: 217.2 91.2% 59.8%; /* Vivid blue */
+    --primary-foreground: 222.2 47.4% 11.2%;
+    --primary-border: hsl(217.2 91.2% 52%);
+
+    --secondary: 240 10% 15%;
+    --secondary-foreground: 0 0% 98%;
+    --secondary-border: hsl(240 10% 22%);
+
+    --muted: 240 10% 12%;
+    --muted-foreground: 240 5% 65%;
+    --muted-border: hsl(240 10% 18%);
+
+    --accent: 240 10% 16%;
+    --accent-foreground: 0 0% 98%;
+    --accent-border: hsl(240 10% 22%);
+
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 210 40% 98%;
+    --destructive-border: hsl(0 84.2% 52%);
+
+    --border: 240 10% 16%;
+    --input: 240 10% 16%;
+    --ring: 217.2 91.2% 59.8%;
+    --button-outline: hsl(240 10% 20%);
+
+    --sidebar: 240 10% 6%;
+    --sidebar-background: 240 10% 6%;
+    --sidebar-foreground: 240 5% 85%;
+    --sidebar-primary: 217.2 91.2% 59.8%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-primary-border: hsl(217.2 91.2% 52%);
+    --sidebar-accent: 240 10% 12%;
+    --sidebar-accent-foreground: 240 5% 95%;
+    --sidebar-accent-border: hsl(240 10% 18%);
+    --sidebar-border: 240 10% 14%;
+    --sidebar-ring: 217.2 91.2% 59.8%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground antialiased selection:bg-primary/30 selection:text-primary-foreground transition-colors duration-200;
+    font-family: var(--font-sans);
+  }
+  h1, h2, h3, h4, h5, h6 {
+    @apply font-semibold tracking-tight;
+  }
+  input[type="date"],
+  input[type="time"] {
+    cursor: pointer;
+  }
+  input[type="date"]::-webkit-calendar-picker-indicator,
+  input[type="time"]::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+    opacity: 0.7;
+    transition: opacity 150ms ease;
+  }
+  input[type="date"]::-webkit-calendar-picker-indicator:hover,
+  input[type="time"]::-webkit-calendar-picker-indicator:hover {
+    opacity: 1;
+  }
+}
+
+@layer utilities {
+  .hover-elevate {
+    @apply transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:shadow-black/10 dark:hover:shadow-black/50;
+  }
+  .glass-panel {
+    @apply bg-card/95 backdrop-blur-md border border-border/80 shadow-sm dark:bg-card/80 dark:border-white/5 dark:shadow-xl;
+  }
+}
