@@ -121,7 +121,7 @@ export default function LoginPage() {
               <div className="w-9 h-9 rounded-lg bg-primary/15 border border-primary/30 flex items-center justify-center">
                 <ShieldCheck className="w-5 h-5" />
               </div>
-              <span>ClearSight Travel CRM</span>
+              <span>Travel CRM</span>
             </div>
             <h1 className="text-2xl font-bold text-foreground mt-6 leading-snug">
               Tour & Travel Agency CRM Operations
