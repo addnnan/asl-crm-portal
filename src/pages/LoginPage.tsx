@@ -118,9 +118,9 @@ export default function LoginPage() {
         <div className="lg:col-span-5 flex flex-col justify-between bg-card/60 border border-border/60 rounded-2xl p-6 md:p-8">
           <div>
             <div className="flex items-center gap-2.5 text-primary font-bold text-xl tracking-tight">
-              <div className="w-9 h-9 rounded-lg bg-primary/15 border border-primary/30 flex items-center justify-center">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
+              {/* <div className="w-9 h-9 rounded-lg bg-primary/15 border border-primary/30 flex items-center justify-center"> */}
+                {/* <ShieldCheck className="w-5 h-5" /> */}
+              {/* </div> */}
               <span>Travel CRM</span>
             </div>
             <h1 className="text-2xl font-bold text-foreground mt-6 leading-snug">
