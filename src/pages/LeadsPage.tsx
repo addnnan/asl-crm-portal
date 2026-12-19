@@ -588,6 +588,7 @@ export default function LeadsPage() {
                       aria-label="Select all enquiries on page"
                     />
                   </th>
+                  <th className="px-4 py-3.5 font-medium">Actions</th>
                   <th className="px-4 py-3.5 font-medium">
                     <button onClick={() => toggleSort("leadNumber")} className="inline-flex items-center hover:text-foreground">
                       ID {renderSortIcon("leadNumber")}
@@ -608,6 +609,11 @@ export default function LeadsPage() {
                       Travel Dates & Pax {renderSortIcon("travelStartDate")}
                     </button>
                   </th>
+                  <th className="px-4 py-3.5 font-medium">
+                    <button onClick={() => toggleSort("status")} className="inline-flex items-center hover:text-foreground">
+                      Status {renderSortIcon("status")}
+                    </button>
+                  </th>
                   <th className="px-4 py-3.5 font-medium">Trip & Hotel</th>
                   <th className="px-4 py-3.5 font-medium">
                     <button onClick={() => toggleSort("budget")} className="inline-flex items-center hover:text-foreground">
@@ -621,17 +627,11 @@ export default function LeadsPage() {
                     </button>
                   </th>
                   <th className="px-4 py-3.5 font-medium">
-                    <button onClick={() => toggleSort("status")} className="inline-flex items-center hover:text-foreground">
-                      Status {renderSortIcon("status")}
-                    </button>
-                  </th>
-                  <th className="px-4 py-3.5 font-medium">
                     <button onClick={() => toggleSort("assignedTo")} className="inline-flex items-center hover:text-foreground">
                       Consultant {renderSortIcon("assignedTo")}
                     </button>
                   </th>
                   <th className="px-4 py-3.5 font-medium">Follow-up</th>
-                  <th className="px-4 py-3.5 text-right font-medium">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/50">
@@ -653,75 +653,7 @@ export default function LeadsPage() {
                           aria-label={`Select ${lead.name}`}
                         />
                       </td>
-                      <td className="px-4 py-3.5 font-mono text-xs text-muted-foreground">
-                        <Link to={`/leads/${lead.id}`} className="hover:text-primary">
-                          #TRV-{lead.leadNumber}
-                        </Link>
-                      </td>
                       <td className="px-4 py-3.5">
-                        <div>
-                          <Link
-                            to={`/leads/${lead.id}`}
-                            className="font-medium text-foreground hover:text-primary transition-colors"
-                          >
-                            {lead.name}
-                          </Link>
-                          <p className="mt-0.5 text-xs text-muted-foreground font-mono">
-                            {lead.phone}
-                          </p>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <div className="flex items-center gap-1.5 font-medium text-foreground">
-                          <MapPin className="w-3.5 h-3.5 text-primary shrink-0" />
-                          <span>{lead.destination}</span>
-                        </div>
-                        <p className="text-xs text-muted-foreground pl-5">From {lead.departureCity}</p>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <p className="font-mono text-xs text-foreground">
-                          {lead.travelStartDate} &rarr; {lead.travelEndDate}
-                        </p>
-                        <p className="text-xs font-mono text-muted-foreground">
-                          {formatPax(lead.adults, lead.children)}
-                        </p>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <div className="flex items-center gap-1.5">
-                          <TripTypeBadge tripType={lead.tripType} />
-                        </div>
-                        <p className="text-xs text-muted-foreground mt-0.5">{lead.hotelPreference}</p>
-                      </td>
-                      <td className="px-4 py-3.5 font-mono text-xs font-semibold text-emerald-400">
-                        {formatCurrency(lead.budget, settings.currency)}
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <SourceBadge source={lead.source} />
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <PriorityBadge priority={lead.priority} />
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <LeadStatusBadge status={lead.status} />
-                      </td>
-                      <td className="px-4 py-3.5">
-                        {assignee ? (
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold border ${assignee.avatarColor}`}
-                            >
-                              {getInitials(assignee.name)}
-                            </span>
-                            <span className="text-xs text-foreground">{assignee.name}</span>
-                          </div>
-                        ) : (
-                          <span className="text-xs text-muted-foreground italic">Unassigned</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3.5 font-mono text-xs text-muted-foreground">
-                        {lead.followUpDate || "—"}
-                      </td>
-                      <td className="px-4 py-3.5 text-right">
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button
@@ -732,7 +664,7 @@ export default function LeadsPage() {
                               Actions
                             </Button>
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="w-48 bg-card border-border/60">
+                          <DropdownMenuContent align="start" className="w-48 bg-card border-border/60">
                             <DropdownMenuItem asChild className="cursor-pointer">
                               <Link to={`/leads/${lead.id}`} className="flex items-center">
                                 <Eye className="w-3.5 h-3.5 mr-2" />
@@ -775,6 +707,74 @@ export default function LeadsPage() {
                             </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
+                      </td>
+                      <td className="px-4 py-3.5 font-mono text-xs text-muted-foreground">
+                        <Link to={`/leads/${lead.id}`} className="hover:text-primary">
+                          #TRV-{lead.leadNumber}
+                        </Link>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div>
+                          <Link
+                            to={`/leads/${lead.id}`}
+                            className="font-medium text-foreground hover:text-primary transition-colors"
+                          >
+                            {lead.name}
+                          </Link>
+                          <p className="mt-0.5 text-xs text-muted-foreground font-mono">
+                            {lead.phone}
+                          </p>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div className="flex items-center gap-1.5 font-medium text-foreground">
+                          <MapPin className="w-3.5 h-3.5 text-primary shrink-0" />
+                          <span>{lead.destination}</span>
+                        </div>
+                        <p className="text-xs text-muted-foreground pl-5">From {lead.departureCity}</p>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <p className="font-mono text-xs text-foreground">
+                          {lead.travelStartDate} &rarr; {lead.travelEndDate}
+                        </p>
+                        <p className="text-xs font-mono text-muted-foreground">
+                          {formatPax(lead.adults, lead.children)}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <LeadStatusBadge status={lead.status} />
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div className="flex items-center gap-1.5">
+                          <TripTypeBadge tripType={lead.tripType} />
+                        </div>
+                        <p className="text-xs text-muted-foreground mt-0.5">{lead.hotelPreference}</p>
+                      </td>
+                      <td className="px-4 py-3.5 font-mono text-xs font-semibold text-emerald-400">
+                        {formatCurrency(lead.budget, settings.currency)}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <SourceBadge source={lead.source} />
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <PriorityBadge priority={lead.priority} />
+                      </td>
+                      <td className="px-4 py-3.5">
+                        {assignee ? (
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold border ${assignee.avatarColor}`}
+                            >
+                              {getInitials(assignee.name)}
+                            </span>
+                            <span className="text-xs text-foreground">{assignee.name}</span>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-muted-foreground italic">Unassigned</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5 font-mono text-xs text-muted-foreground">
+                        {lead.followUpDate || "—"}
                       </td>
                     </tr>
                   );
