@@ -4,7 +4,7 @@ import { ChevronRight, Home } from "lucide-react";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { useAuth } from "@/context/AuthContext";
 import { useTheme } from "@/context/ThemeContext";
-import { PageFallbackSkeleton } from "@/components/common/Skeletons";
+import { FullScreenFallback, PageFallbackSkeleton } from "@/components/common/Skeletons";
 import { AppSidebar } from "./AppSidebar";
 import { TopNavbar } from "./TopNavbar";
 import { LeadFormModal } from "@/components/leads/LeadFormModal";
@@ -30,10 +30,14 @@ const ROUTE_LABELS: Record<string, string> = {
 };
 
 export function AppLayout() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isInitializing } = useAuth();
   const { sidebarMode, setSidebarMode, globalUi } = useTheme();
   const { pathname } = useLocation();
   const [quickAddOpen, setQuickAddOpen] = useState(false);
+
+  if (isInitializing) {
+    return <FullScreenFallback />;
+  }
 
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;

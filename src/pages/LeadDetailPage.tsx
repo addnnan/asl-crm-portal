@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { format, formatDistanceToNow } from "date-fns";
 import {
   ArrowLeft,
@@ -25,9 +25,9 @@ import {
   XCircle,
 } from "lucide-react";
 import { useCrm } from "@/context/CrmContext";
-import { useSimulatedLoading } from "@/hooks/useSimulatedLoading";
+import { useAuth } from "@/context/AuthContext";
 import { ActivityType, LeadStatus } from "@/types/crm";
-import { PIPELINE_STAGES, formatCurrency, formatPax } from "@/utils/crmHelpers";
+import { formatCurrency, formatPax } from "@/utils/crmHelpers";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -61,59 +61,57 @@ import {
 import { LeadProfileSkeleton } from "@/components/common/Skeletons";
 import { DatePicker } from "@/components/common/DatePickers";
 import { LeadFormModal } from "@/components/leads/LeadFormModal";
-import { QuotationFormModal } from "@/components/quotations/QuotationFormModal";
-import { ConvertToBookingModal } from "@/components/leads/ConvertToBookingModal";
 import { useToast } from "@/hooks/use-toast";
 
 export default function LeadDetailPage() {
   const { id } = useParams();
-  const navigate = useNavigate();
   const { toast } = useToast();
-  const isLoading = useSimulatedLoading(280, id);
-
+  const { user } = useAuth();
   const {
     getLeadById,
-    getPackageById,
     quotations,
     bookings,
-    teamMembers,
-    tasks,
+    leadOptions,
     settings,
+    leadLoading,
+    leadError,
+    refreshLeads,
     updateLead,
     addLeadNote,
     addLeadInteraction,
-    addTask,
-    toggleTaskComplete,
     markLeadLost,
-    startOrOpenConversation,
   } = useCrm();
 
   const lead = getLeadById(id || null);
 
   const [editOpen, setEditOpen] = useState(false);
-  const [quoteOpen, setQuoteOpen] = useState(false);
-  const [convertOpen, setConvertOpen] = useState(false);
   const [noteText, setNoteText] = useState("");
   const [interactionType, setInteractionType] = useState<
     Extract<ActivityType, "call" | "email" | "whatsapp" | "meeting">
   >("call");
   const [interactionSummary, setInteractionSummary] = useState("");
   const [followUpDateInput, setFollowUpDateInput] = useState("");
-  const [followUpTaskTitle, setFollowUpTaskTitle] = useState("");
   const [lostDialogOpen, setLostDialogOpen] = useState(false);
   const [lostReason, setLostReason] = useState("");
 
-  if (isLoading) {
+  if (leadLoading) {
     return <LeadProfileSkeleton />;
   }
 
   if (!lead) {
     return (
       <div className="p-8 max-w-3xl mx-auto text-center space-y-4">
-        <p className="text-lg font-semibold text-foreground">Travel enquiry not found</p>
-        <p className="text-sm text-muted-foreground">
-          The requested enquiry record does not exist or may have been deleted.
+        <p className="text-lg font-semibold text-foreground">
+          {leadError ? "Unable to load travel enquiry" : "Travel enquiry not found"}
         </p>
+        <p className="text-sm text-muted-foreground">
+          {leadError || "The requested enquiry record does not exist or may have been archived."}
+        </p>
+        {leadError && (
+          <Button variant="outline" onClick={() => void refreshLeads().catch(() => undefined)}>
+            Retry
+          </Button>
+        )}
         <Button asChild variant="outline">
           <Link to="/leads">Back to Enquiries Queue</Link>
         </Button>
@@ -121,74 +119,83 @@ export default function LeadDetailPage() {
     );
   }
 
-  const leadTasks = tasks.filter((t) => t.leadId === lead.id);
+  const leadTasks = lead.activities.filter((activity) => activity.type === "task");
   const leadQuotations = quotations.filter((q) => q.leadId === lead.id);
   const leadBookings = bookings.filter((b) => b.leadId === lead.id);
-  const linkedPkg = getPackageById(lead.packageId);
-  const activeMembers = teamMembers.filter((m) => m.active);
+  const linkedPkg = leadOptions.packages.find((pkg) => pkg.id === lead.packageId);
+  const activeMembers = leadOptions.assignees;
 
-  const handleStatusChange = (nextStatus: LeadStatus) => {
-    if (nextStatus === "converted") {
-      setConvertOpen(true);
-      return;
-    }
+  const handleStatusChange = async (nextStatus: LeadStatus) => {
     if (nextStatus === "lost") {
       setLostDialogOpen(true);
       return;
     }
-    updateLead(lead.id, { status: nextStatus });
-    toast({
-      title: "Status updated",
-      description: `Enquiry moved to ${PIPELINE_STAGES.find((s) => s.key === nextStatus)?.label}.`,
-    });
+    try {
+      await updateLead(lead.id, { status: nextStatus });
+      toast({
+        title: "Status updated",
+        description: `Enquiry moved to ${leadOptions.stages.find((s) => s.key === nextStatus)?.label || nextStatus}.`,
+      });
+    } catch (error) {
+      toast({ title: "Status update failed", description: error instanceof Error ? error.message : "The stage was not changed.", variant: "destructive" });
+    }
   };
 
-  const handleAssigneeChange = (val: string) => {
+  const handleAssigneeChange = async (val: string) => {
     const assignedToId = val === "unassigned" ? null : val;
-    updateLead(lead.id, { assignedToId });
-    toast({ title: "Travel consultant reassigned" });
+    try {
+      await updateLead(lead.id, { assignedToId });
+      toast({ title: "Travel consultant reassigned" });
+    } catch (error) {
+      toast({ title: "Assignment failed", description: error instanceof Error ? error.message : "The lead was not reassigned.", variant: "destructive" });
+    }
   };
 
-  const handleAddNote = (e: React.FormEvent) => {
+  const handleAddNote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!noteText.trim()) return;
-    addLeadNote(lead.id, noteText);
-    setNoteText("");
-    toast({ title: "Note added to activity timeline" });
+    try {
+      await addLeadNote(lead.id, noteText);
+      setNoteText("");
+      toast({ title: "Note added to activity timeline" });
+    } catch (error) {
+      toast({ title: "Note could not be saved", description: error instanceof Error ? error.message : "The note was not saved.", variant: "destructive" });
+    }
   };
 
-  const handleLogInteraction = (e: React.FormEvent) => {
+  const handleLogInteraction = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!interactionSummary.trim()) return;
-    addLeadInteraction(lead.id, interactionType, interactionSummary);
-    setInteractionSummary("");
-    toast({ title: "Interaction logged", description: "Last contacted timestamp updated." });
+    try {
+      await addLeadInteraction(lead.id, interactionType, interactionSummary);
+      setInteractionSummary("");
+      toast({ title: "Interaction logged", description: "Last contacted timestamp updated." });
+    } catch (error) {
+      toast({ title: "Interaction could not be saved", description: error instanceof Error ? error.message : "The interaction was not saved.", variant: "destructive" });
+    }
   };
 
-  const handleScheduleFollowUp = (e: React.FormEvent) => {
+  const handleScheduleFollowUp = async (e: React.FormEvent) => {
     e.preventDefault();
     const targetDate = followUpDateInput || lead.followUpDate || new Date().toISOString().slice(0, 10);
-    const title = followUpTaskTitle.trim() || `Follow up on ${lead.destination} trip with ${lead.name}`;
-    addTask({
-      title,
-      description: `Scheduled from #TRV-${lead.leadNumber} (${lead.destination}).`,
-      leadId: lead.id,
-      assignedToId: lead.assignedToId || activeMembers[0]?.id || "usr-1",
-      type: lead.source === "WhatsApp Business" ? "WhatsApp" : "Call",
-      priority: lead.priority,
-      dueDate: `${targetDate}T14:00:00.000Z`,
-      reminderEnabled: true,
-      reminderMinutesBefore: 30,
-    });
-    setFollowUpTaskTitle("");
-    setFollowUpDateInput("");
-    toast({ title: "Follow-up scheduled", description: `Task due on ${targetDate}.` });
+    try {
+      await updateLead(lead.id, { followUpDate: targetDate });
+      setFollowUpDateInput("");
+      toast({ title: "Follow-up scheduled", description: `Follow-up set for ${targetDate}.` });
+    } catch (error) {
+      toast({ title: "Follow-up could not be saved", description: error instanceof Error ? error.message : "The follow-up was not saved.", variant: "destructive" });
+    }
   };
 
-  const handleOpenInbox = () => {
-    const channel = lead.source === "Facebook Lead Ads" ? "Facebook Messenger" : "WhatsApp";
-    startOrOpenConversation(lead.id, channel);
-    navigate("/inbox");
+  const handleMarkLost = async () => {
+    try {
+      await markLeadLost(lead.id, lostReason || "Closed lost");
+      setLostDialogOpen(false);
+      setLostReason("");
+      toast({ title: "Enquiry marked as Lost" });
+    } catch (error) {
+      toast({ title: "Lead could not be marked lost", description: error instanceof Error ? error.message : "The lead was not changed.", variant: "destructive" });
+    }
   };
 
   return (
@@ -203,11 +210,11 @@ export default function LeadDetailPage() {
         </Link>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <Button variant="outline" size="sm" onClick={handleOpenInbox} className="bg-card border-border/60">
+          <Button variant="outline" size="sm" disabled title="Inbox integration is part of a later milestone" className="bg-card border-border/60">
             <MessageCircle className="w-4 h-4 mr-1.5 text-emerald-400" />
             WhatsApp / Inbox
           </Button>
-          <Button variant="outline" size="sm" onClick={() => setQuoteOpen(true)} className="bg-card border-border/60">
+          <Button variant="outline" size="sm" disabled title="Quotation API is part of a later milestone" className="bg-card border-border/60">
             <FileText className="w-4 h-4 mr-1.5 text-primary" />
             Create Quote
           </Button>
@@ -218,7 +225,8 @@ export default function LeadDetailPage() {
           {lead.status !== "converted" && (
             <Button
               size="sm"
-              onClick={() => setConvertOpen(true)}
+              disabled
+              title="Booking API is part of a later milestone"
               className="bg-emerald-600 hover:bg-emerald-500 text-white"
             >
               <CheckCircle2 className="w-4 h-4 mr-1.5" />
@@ -330,7 +338,7 @@ export default function LeadDetailPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {PIPELINE_STAGES.map((stage) => (
+                    {leadOptions.stages.map((stage) => (
                       <SelectItem key={stage.key} value={stage.key}>
                         {stage.label}
                       </SelectItem>
@@ -344,6 +352,7 @@ export default function LeadDetailPage() {
                 <Select
                   value={lead.assignedToId || "unassigned"}
                   onValueChange={handleAssigneeChange}
+                  disabled={user?.role === "Sales Executive"}
                 >
                   <SelectTrigger className="bg-background/60">
                     <SelectValue />
@@ -415,16 +424,6 @@ export default function LeadDetailPage() {
             </CardHeader>
             <CardContent>
               <form onSubmit={handleScheduleFollowUp} className="space-y-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="followup-title" className="text-xs">Reminder Title</Label>
-                  <Input
-                    id="followup-title"
-                    value={followUpTaskTitle}
-                    onChange={(e) => setFollowUpTaskTitle(e.target.value)}
-                    placeholder={`Follow up on ${lead.destination} itinerary`}
-                    className="bg-background/60 text-sm"
-                  />
-                </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="followup-date" className="text-xs">Follow-up Date</Label>
                   <DatePicker
@@ -608,7 +607,7 @@ export default function LeadDetailPage() {
                 <h3 className="text-base font-semibold flex items-center gap-2">
                   <FileText className="w-4 h-4 text-primary" /> Quotations ({leadQuotations.length})
                 </h3>
-                <Button size="sm" variant="outline" onClick={() => setQuoteOpen(true)}>
+                <Button size="sm" variant="outline" disabled title="Quotation API is part of a later milestone">
                   <Plus className="w-3.5 h-3.5 mr-1.5" /> New Quote
                 </Button>
               </div>
@@ -692,42 +691,25 @@ export default function LeadDetailPage() {
             {/* Follow-ups */}
             <TabsContent value="tasks" className="space-y-3 outline-none">
               {leadTasks.length > 0 ? (
-                leadTasks.map((task) => (
+                leadTasks.map((activity) => (
                   <div
-                    key={task.id}
+                    key={activity.id}
                     className="bg-card border border-border/60 rounded-xl p-4 flex items-center justify-between gap-4"
                   >
-                    <div className="flex items-start gap-3 min-w-0">
-                      <button
-                        onClick={() => toggleTaskComplete(task.id)}
-                        className={`mt-0.5 w-5 h-5 rounded border flex items-center justify-center shrink-0 transition-colors ${
-                          task.completed
-                            ? "bg-emerald-500 border-emerald-500 text-white"
-                            : "border-border hover:border-primary"
-                        }`}
-                        aria-label="Toggle task complete"
-                      >
-                        {task.completed && <CheckCircle2 className="w-3.5 h-3.5" />}
-                      </button>
-                      <div className="min-w-0">
-                        <p
-                          className={`text-sm font-medium ${
-                            task.completed ? "line-through text-muted-foreground" : "text-foreground"
-                          }`}
-                        >
-                          {task.title}
-                        </p>
-                        <p className="text-xs text-muted-foreground mt-0.5">
-                          {task.type} • Due {format(new Date(task.dueDate), "MMM d, yyyy h:mm a")}
-                        </p>
-                      </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-foreground">{activity.title}</p>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        {activity.description || activity.timestamp}
+                      </p>
                     </div>
-                    <PriorityBadge priority={task.priority} />
+                    <span className="text-xs text-muted-foreground">
+                      {format(new Date(activity.timestamp), "MMM d, yyyy h:mm a")}
+                    </span>
                   </div>
                 ))
               ) : (
                 <div className="text-center py-10 text-muted-foreground bg-card/30 rounded-xl border border-dashed border-border/60 text-sm">
-                  No follow-up tasks scheduled for this enquiry yet.
+                  No follow-up history for this enquiry yet.
                 </div>
               )}
             </TabsContent>
@@ -736,8 +718,6 @@ export default function LeadDetailPage() {
       </div>
 
       <LeadFormModal open={editOpen} onOpenChange={setEditOpen} lead={lead} />
-      <QuotationFormModal open={quoteOpen} onOpenChange={setQuoteOpen} defaultLead={lead} />
-      <ConvertToBookingModal open={convertOpen} onOpenChange={setConvertOpen} lead={lead} />
 
       <Dialog open={lostDialogOpen} onOpenChange={setLostDialogOpen}>
         <DialogContent className="bg-card border-border/60 sm:max-w-[420px]">
@@ -763,12 +743,7 @@ export default function LeadDetailPage() {
             </Button>
             <Button
               variant="destructive"
-              onClick={() => {
-                markLeadLost(lead.id, lostReason || "Closed lost");
-                setLostDialogOpen(false);
-                setLostReason("");
-                toast({ title: "Enquiry marked as Lost" });
-              }}
+              onClick={() => void handleMarkLost()}
             >
               Confirm Lost
             </Button>

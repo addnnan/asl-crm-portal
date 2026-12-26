@@ -77,7 +77,7 @@ export interface Lead {
   hotelPreference: HotelPreference;
   packageId?: string | null;
   source: LeadSource;
-  campaignId: string;
+  campaignId: string | null;
   campaignName: string;
   status: LeadStatus;
   priority: LeadPriority;

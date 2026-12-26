@@ -51,7 +51,6 @@ export default function CampaignsPage() {
     addCampaign,
     updateCampaign,
     updateSettings,
-    simulateIncomingLead,
   } = useCrm();
   const { hasPermission } = useAuth();
   const { toast } = useToast();
@@ -107,14 +106,6 @@ export default function CampaignsPage() {
         connected ? "enabled (placeholder)" : "paused"
       }`,
       description: "Placeholder integration status updated in LocalStorage.",
-    });
-  };
-
-  const handleSimulateLead = (source: "Facebook Lead Ads" | "WhatsApp Business") => {
-    const lead = simulateIncomingLead(source);
-    toast({
-      title: `Simulated ${source} webhook`,
-      description: `Captured "${lead.name}" (#LD-${lead.leadNumber}) into Leads Queue.`,
     });
   };
 
@@ -224,10 +215,10 @@ export default function CampaignsPage() {
               variant="outline"
               size="sm"
               className="w-full h-8 text-xs bg-background/60 border-border/60"
-              onClick={() => handleSimulateLead("Facebook Lead Ads")}
+              disabled
             >
               <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
-              Simulate Incoming FB Lead
+              Not Configured
             </Button>
           </CardContent>
         </Card>
@@ -286,10 +277,10 @@ export default function CampaignsPage() {
               variant="outline"
               size="sm"
               className="w-full h-8 text-xs bg-background/60 border-border/60"
-              onClick={() => handleSimulateLead("WhatsApp Business")}
+              disabled
             >
               <Sparkles className="w-3.5 h-3.5 mr-1.5" />
-              Simulate WhatsApp Inquiry
+              Not Configured
             </Button>
           </CardContent>
         </Card>

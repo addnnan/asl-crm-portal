@@ -1,10 +1,8 @@
 import React, { useMemo, useState } from "react";
 import { Calendar, GripVertical, MapPin, MoveRight, Plus, Search } from "lucide-react";
 import { useCrm } from "@/context/CrmContext";
-import { useSimulatedLoading } from "@/hooks/useSimulatedLoading";
 import { LeadStatus } from "@/types/crm";
 import {
-  LEAD_SOURCES,
   PIPELINE_STAGES,
   formatCurrency,
   formatPax,
@@ -32,9 +30,8 @@ import { LeadQuickDrawer } from "@/components/leads/LeadQuickDrawer";
 import { useToast } from "@/hooks/use-toast";
 
 export default function PipelinePage() {
-  const { leads, teamMembers, settings, getMemberById, updateLead } = useCrm();
+  const { leads, leadOptions, leadLoading, leadError, refreshLeads, settings, getMemberById, updateLead } = useCrm();
   const { toast } = useToast();
-  const isLoading = useSimulatedLoading(320);
 
   const [search, setSearch] = useState("");
   const [sourceFilter, setSourceFilter] = useState("all");
@@ -68,16 +65,20 @@ export default function PipelinePage() {
     });
   }, [leads, search, sourceFilter, assigneeFilter]);
 
-  const moveLeadToStage = (leadId: string, nextStatus: LeadStatus) => {
+  const moveLeadToStage = async (leadId: string, nextStatus: LeadStatus) => {
     const lead = leads.find((l) => l.id === leadId);
     if (!lead || lead.status === nextStatus) return;
 
-    updateLead(leadId, { status: nextStatus });
-    const stageLabel = PIPELINE_STAGES.find((s) => s.key === nextStatus)?.label || nextStatus;
-    toast({
-      title: "Stage updated",
-      description: `${lead.name} (${lead.destination}) moved to ${stageLabel}.`,
-    });
+    try {
+      await updateLead(leadId, { status: nextStatus });
+      const stageLabel = leadOptions.stages.find((stage) => stage.key === nextStatus)?.label || nextStatus;
+      toast({
+        title: "Stage updated",
+        description: `${lead.name} (${lead.destination}) moved to ${stageLabel}.`,
+      });
+    } catch (error) {
+      toast({ title: "Stage update failed", description: error instanceof Error ? error.message : "The stage was not changed.", variant: "destructive" });
+    }
   };
 
   const handleDragStart = (e: React.DragEvent, leadId: string) => {
@@ -90,7 +91,7 @@ export default function PipelinePage() {
     e.preventDefault();
     const id = e.dataTransfer.getData("text/plain") || draggedLeadId;
     if (id) {
-      moveLeadToStage(id, stage);
+      void moveLeadToStage(id, stage);
     }
     setDraggedLeadId(null);
     setDragOverStage(null);
@@ -123,9 +124,9 @@ export default function PipelinePage() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All Sources</SelectItem>
-              {LEAD_SOURCES.map((s) => (
-                <SelectItem key={s} value={s}>
-                  {s}
+              {leadOptions.sources.map((source) => (
+                <SelectItem key={source.id} value={source.label}>
+                  {source.label}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -137,11 +138,9 @@ export default function PipelinePage() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All Consultants</SelectItem>
-              {teamMembers
-                .filter((m) => m.active)
-                .map((m) => (
-                  <SelectItem key={m.id} value={m.id}>
-                    {m.name}
+              {leadOptions.assignees.map((member) => (
+                  <SelectItem key={member.id} value={member.id}>
+                    {member.name}
                   </SelectItem>
                 ))}
             </SelectContent>
@@ -149,12 +148,34 @@ export default function PipelinePage() {
         </div>
       </div>
 
-      {isLoading ? (
+      {leadError && (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+          <span>{leadError}</span>
+          <Button variant="outline" size="sm" onClick={() => void refreshLeads().catch(() => undefined)}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {leadLoading ? (
         <PipelineSkeleton />
+      ) : leadError ? (
+        <div role="alert" className="py-12 text-center text-sm text-muted-foreground">
+          Pipeline data could not be loaded.
+        </div>
+      ) : leads.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-border/60 bg-card/30 py-12 text-center">
+          <p className="font-medium text-foreground">No enquiries in the pipeline yet</p>
+          <p className="mt-1 text-sm text-muted-foreground">Create a lead or add one in Django Admin.</p>
+        </div>
       ) : (
         <div className="flex-1 overflow-x-auto pb-4">
           <div className="flex gap-4 min-h-[540px] items-start">
-            {PIPELINE_STAGES.map((stage) => {
+            {leadOptions.stages.map((option) => {
+              const stage = {
+                ...option,
+                ...PIPELINE_STAGES.find((item) => item.key === option.key),
+                label: option.label,
+              };
               const stageLeads = filteredLeads.filter((l) => l.status === stage.key);
               const stageBudget = stageLeads.reduce((sum, l) => sum + l.budget, 0);
               const isOver = dragOverStage === stage.key;
@@ -297,10 +318,10 @@ export default function PipelinePage() {
                                     </Button>
                                   </DropdownMenuTrigger>
                                   <DropdownMenuContent align="end" className="bg-card border-border/60">
-                                    {PIPELINE_STAGES.filter((s) => s.key !== lead.status).map((s) => (
+                                    {leadOptions.stages.filter((s) => s.key !== lead.status).map((s) => (
                                       <DropdownMenuItem
                                         key={s.key}
-                                        onClick={() => moveLeadToStage(lead.id, s.key)}
+                                        onClick={() => void moveLeadToStage(lead.id, s.key)}
                                         className="text-xs cursor-pointer"
                                       >
                                         Move to {s.label}

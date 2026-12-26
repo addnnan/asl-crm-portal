@@ -3,7 +3,6 @@ import { Navigate, useNavigate } from "react-router-dom";
 import { Eye, EyeOff, Lock, Mail, Moon, ShieldCheck, Sun, ArrowRight, CheckCircle2 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { useTheme } from "@/context/ThemeContext";
-import { DEMO_AUTH_CREDENTIALS } from "@/data/mockUsers";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -20,13 +19,13 @@ import {
 import { useToast } from "@/hooks/use-toast";
 
 export default function LoginPage() {
-  const { isAuthenticated, login, rememberedEmail } = useAuth();
+  const { isAuthenticated, login, rememberedEmail, initializationError } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const { toast } = useToast();
 
-  const [email, setEmail] = useState(rememberedEmail || "admin@clearsightcrm.com");
-  const [password, setPassword] = useState("Admin@123");
+  const [email, setEmail] = useState(rememberedEmail);
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(Boolean(rememberedEmail));
   const [error, setError] = useState("");
@@ -40,7 +39,7 @@ export default function LoginPage() {
     return <Navigate to="/" replace />;
   }
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
 
@@ -54,27 +53,18 @@ export default function LoginPage() {
     }
 
     setIsSubmitting(true);
-    window.setTimeout(() => {
-      const res = login(email, password, rememberMe);
-      setIsSubmitting(false);
+    const result = await login(email, password, rememberMe);
+    setIsSubmitting(false);
+    if (!result.success) {
+      setError(result.error || "Authentication failed.");
+      return;
+    }
 
-      if (!res.success) {
-        setError(res.error || "Authentication failed.");
-        return;
-      }
-
-      toast({
-        title: `Welcome back, ${res.user?.name}`,
-        description: `Signed in as ${res.user?.role}.`,
-      });
-      navigate("/", { replace: true });
-    }, 280);
-  };
-
-  const handleDemoFill = (demoEmail: string, demoPassword: string) => {
-    setEmail(demoEmail);
-    setPassword(demoPassword);
-    setError("");
+    toast({
+      title: `Welcome back, ${result.user?.name}`,
+      description: `Signed in as ${result.user?.role}.`,
+    });
+    navigate("/", { replace: true });
   };
 
   const handleForgotSubmit = (e: React.FormEvent) => {
@@ -89,8 +79,8 @@ export default function LoginPage() {
     }
     setResetSent(true);
     toast({
-      title: "Password reset simulated",
-      description: `A simulated recovery email was queued for ${resetEmail}.`,
+      title: "Contact your administrator",
+      description: "Password recovery is not available in the portal yet.",
     });
   };
 
@@ -134,32 +124,14 @@ export default function LoginPage() {
 
           <div className="mt-8 space-y-2.5">
             <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-semibold">
-              Demo Role Credentials (Click to Fill)
+              Account Access
             </p>
-            {DEMO_AUTH_CREDENTIALS.map((cred) => {
-              const selected = email.toLowerCase() === cred.email.toLowerCase();
-              return (
-                <button
-                  key={cred.role}
-                  type="button"
-                  onClick={() => handleDemoFill(cred.email, cred.password)}
-                  className={`w-full text-left p-3 rounded-xl border transition-all ${
-                    selected
-                      ? "bg-primary/10 border-primary/40"
-                      : "bg-background/40 border-border/50 hover:border-primary/30 hover:bg-muted/20"
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-foreground">{cred.label}</span>
-                    <span className="text-[11px] font-mono text-primary">{cred.password}</span>
-                  </div>
-                  <p className="text-[11px] font-mono text-muted-foreground mt-0.5 truncate">
-                    {cred.email}
-                  </p>
-                  <p className="text-[11px] text-muted-foreground/80 mt-1">{cred.description}</p>
-                </button>
-              );
-            })}
+            <div className="w-full text-left p-3 rounded-xl border bg-background/40 border-border/50">
+              <span className="text-xs font-semibold text-foreground">Workspace accounts</span>
+              <p className="text-[11px] text-muted-foreground mt-1">
+                User accounts and roles are managed in Django Admin.
+              </p>
+            </div>
           </div>
         </div>
 
@@ -168,14 +140,14 @@ export default function LoginPage() {
           <CardHeader className="space-y-1.5 pb-4">
             <CardTitle className="text-2xl font-bold tracking-tight">Sign in to workspace</CardTitle>
             <CardDescription>
-              Frontend simulation authenticated via LocalStorage session state.
+              Sign in using your organization account.
             </CardDescription>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleSubmit} className="space-y-5">
-              {error && (
+              {(error || initializationError) && (
                 <div className="p-3 rounded-lg bg-destructive/10 border border-destructive/30 text-xs text-red-400">
-                  {error}
+                  {error || initializationError}
                 </div>
               )}
 
@@ -276,10 +248,9 @@ export default function LoginPage() {
           {resetSent ? (
             <div className="py-4 text-center space-y-3">
               <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto" />
-              <p className="text-sm text-foreground font-medium">Recovery instructions simulated</p>
+              <p className="text-sm text-foreground font-medium">Password reset unavailable</p>
               <p className="text-xs text-muted-foreground">
-                Use the predefined demo passwords on the login screen (<span className="font-mono">Admin@123</span>,{" "}
-                <span className="font-mono">Manager@123</span>, or <span className="font-mono">Exec@123</span>).
+                Contact your organization administrator to reset your account password.
               </p>
               <Button onClick={() => setForgotOpen(false)} className="mt-2 w-full">
                 Back to Login

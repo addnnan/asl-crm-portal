@@ -10,7 +10,6 @@ import {
   Moon,
   Plus,
   Settings,
-  Shield,
   Sun,
   User as UserIcon,
 } from "lucide-react";
@@ -22,9 +21,6 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -34,7 +30,6 @@ import { useTheme } from "@/context/ThemeContext";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { getInitials } from "@/utils/crmHelpers";
 import { RoleBadge } from "@/components/common/StatusBadge";
-import { UserRole } from "@/types/crm";
 import { useToast } from "@/hooks/use-toast";
 
 const PAGE_TITLES: Record<string, string> = {
@@ -61,7 +56,7 @@ const PAGE_TITLES: Record<string, string> = {
 export function TopNavbar({ onQuickAddLead }: { onQuickAddLead: () => void }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const { user, logout, switchRoleDemo } = useAuth();
+  const { user, logout } = useAuth();
   const { tasks, conversations, getLeadById } = useCrm();
   const { theme, toggleTheme, sidebarMode, globalUi } = useTheme();
   const { toast } = useToast();
@@ -75,14 +70,6 @@ export function TopNavbar({ onQuickAddLead }: { onQuickAddLead: () => void }) {
   );
   const unreadConvs = conversations.filter((c) => c.unreadCount > 0);
   const totalAlerts = overdueTasks.length + unreadConvs.length;
-
-  const handleRoleSwitch = (role: UserRole) => {
-    switchRoleDemo(role);
-    toast({
-      title: `Switched view to ${role}`,
-      description: "Navigation and permissions updated for frontend simulation.",
-    });
-  };
 
   return (
     <header className="h-16 border-b border-border/50 bg-[var(--header-bg,hsl(var(--background)/0.8))] text-[var(--header-fg,hsl(var(--foreground)))] backdrop-blur-md sticky top-0 z-20 px-4 md:px-6 flex items-center justify-between gap-4 transition-colors">
@@ -241,10 +228,10 @@ export function TopNavbar({ onQuickAddLead }: { onQuickAddLead: () => void }) {
                   user?.avatarColor || "bg-primary/20 text-primary border-primary/30"
                 }`}
               >
-                {getInitials(user?.name || "EV")}
+                {getInitials(user?.name || "User")}
               </div>
               <span className="text-xs font-medium hidden md:inline max-w-[110px] truncate">
-                {user?.name || "Elena Vance"}
+                {user?.name || "User"}
               </span>
               <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
             </Button>
@@ -268,30 +255,18 @@ export function TopNavbar({ onQuickAddLead }: { onQuickAddLead: () => void }) {
               <Settings className="w-4 h-4 mr-2 text-muted-foreground" />
               CRM Preferences
             </DropdownMenuItem>
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger className="cursor-pointer">
-                <Shield className="w-4 h-4 mr-2 text-muted-foreground" />
-                Simulate Role
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="bg-card border-border/60">
-                {(["Admin", "Sales Manager", "Sales Executive"] as UserRole[]).map((role) => (
-                  <DropdownMenuItem
-                    key={role}
-                    onClick={() => handleRoleSwitch(role)}
-                    className="cursor-pointer justify-between"
-                  >
-                    <span>{role}</span>
-                    {user?.role === role && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-primary ml-2" />
-                    )}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
             <DropdownMenuSeparator />
             <DropdownMenuItem
-              onClick={() => {
-                logout();
+              onClick={async () => {
+                try {
+                  await logout();
+                } catch {
+                  toast({
+                    title: "Signed out locally",
+                    description: "The server could not invalidate the refresh session.",
+                    variant: "destructive",
+                  });
+                }
                 navigate("/login");
               }}
               className="cursor-pointer text-red-400 focus:text-red-400"
