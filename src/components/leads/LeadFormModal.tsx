@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, UserCheck } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -7,17 +6,15 @@ import {
   HotelPreference,
   Lead,
   LeadPriority,
-  LeadSource,
   LeadStatus,
   TripType,
 } from "@/types/crm";
 import { useCrm } from "@/context/CrmContext";
+import { useAuth } from "@/context/AuthContext";
 import {
   DEPARTURE_CITIES,
   HOTEL_PREFERENCES,
   LEAD_PRIORITIES,
-  LEAD_SOURCES,
-  PIPELINE_STAGES,
   POPULAR_DESTINATIONS,
   TRIP_TYPES,
 } from "@/utils/crmHelpers";
@@ -58,8 +55,8 @@ const leadSchema = z.object({
   hotelPreference: z.enum(["3-Star", "4-Star", "5-Star", "Luxury Resort", "Houseboat / Boutique"]),
   budget: z.coerce.number().min(0),
   packageId: z.string(),
-  source: z.enum(["Facebook Lead Ads", "WhatsApp Business", "Manual Entry", "Website Form"]),
-  campaignId: z.string().min(1, "Select a campaign"),
+  source: z.string().min(1, "Select a source"),
+  campaignId: z.string(),
   status: z.enum([
     "new",
     "contacted",
@@ -96,12 +93,16 @@ export function LeadFormModal({
   defaultDestination,
   defaultPackageId,
 }: LeadFormModalProps) {
-  const { campaigns, packages, teamMembers, addLead, updateLead, findDuplicateCustomers } = useCrm();
+  const { leadOptions, addLead, updateLead, leadError, leadLoading } = useCrm();
+  const { user } = useAuth();
   const { toast } = useToast();
   const isEditing = Boolean(lead);
-  const [linkedCustomerId, setLinkedCustomerId] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState("");
 
-  const activeReps = teamMembers.filter((m) => m.active);
+  const activeReps = leadOptions.assignees;
+  const campaigns = leadOptions.campaigns;
+  const packages = leadOptions.packages;
+  const manualSource = leadOptions.sources.find((source) => source.key === "manual-entry")?.label || "";
   const defaultStart = new Date(Date.now() + 20 * 86400 * 1000).toISOString().slice(0, 10);
   const defaultEnd = new Date(Date.now() + 25 * 86400 * 1000).toISOString().slice(0, 10);
 
@@ -122,8 +123,8 @@ export function LeadFormModal({
       hotelPreference: "4-Star",
       budget: 110000,
       packageId: defaultPackageId || "none",
-      source: "Manual Entry",
-      campaignId: campaigns[0]?.id || "cmp-5",
+      source: manualSource,
+      campaignId: campaigns[0]?.id || "none",
       status: defaultStatus,
       priority: "medium",
       assignedToId: "unassigned",
@@ -133,22 +134,9 @@ export function LeadFormModal({
     },
   });
 
-  const watchedPhone = form.watch("phone");
-  const watchedWhatsapp = form.watch("whatsapp");
-  const watchedEmail = form.watch("email");
-
-  const duplicateMatches = useMemo(() => {
-    if (isEditing || !open) return [];
-    return findDuplicateCustomers({
-      phone: watchedPhone,
-      whatsapp: watchedWhatsapp,
-      email: watchedEmail,
-    });
-  }, [isEditing, open, watchedPhone, watchedWhatsapp, watchedEmail, findDuplicateCustomers]);
-
   useEffect(() => {
     if (open) {
-      setLinkedCustomerId(lead?.customerId || null);
+      setSubmitError("");
       if (lead) {
         form.reset({
           name: lead.name,
@@ -166,7 +154,7 @@ export function LeadFormModal({
           budget: lead.budget,
           packageId: lead.packageId || "none",
           source: lead.source,
-          campaignId: lead.campaignId,
+          campaignId: lead.campaignId || "none",
           status: lead.status,
           priority: lead.priority,
           assignedToId: lead.assignedToId || "unassigned",
@@ -190,8 +178,11 @@ export function LeadFormModal({
           hotelPreference: "4-Star",
           budget: 115000,
           packageId: defaultPackageId || "none",
-          source: "Manual Entry",
-          campaignId: campaigns.find((c) => c.source === "Manual Entry")?.id || campaigns[0]?.id || "",
+          source: manualSource,
+          campaignId:
+            campaigns.find((campaign) => campaign.source === manualSource)?.id ||
+            campaigns[0]?.id ||
+            "none",
           status: defaultStatus,
           priority: "medium",
           assignedToId: activeReps[0]?.id || "unassigned",
@@ -203,15 +194,16 @@ export function LeadFormModal({
     }
   }, [open, lead, defaultStatus, defaultDestination, defaultPackageId]);
 
-  const onSubmit = (values: LeadFormValues) => {
+  const onSubmit = async (values: LeadFormValues) => {
     const assignedToId = values.assignedToId === "unassigned" ? null : values.assignedToId;
     const packageId = values.packageId === "none" ? null : values.packageId;
     const whatsapp = values.whatsapp?.trim() || values.phone;
 
-    if (lead) {
-      updateLead(
-        lead.id,
-        {
+    try {
+      if (lead) {
+        await updateLead(
+          lead.id,
+          {
           name: values.name,
           phone: values.phone,
           whatsapp,
@@ -226,52 +218,56 @@ export function LeadFormModal({
           hotelPreference: values.hotelPreference as HotelPreference,
           budget: values.budget,
           packageId,
-          source: values.source as LeadSource,
-          campaignId: values.campaignId,
+          source: values.source as Lead["source"],
+          campaignId: values.campaignId === "none" ? null : values.campaignId,
           status: values.status as LeadStatus,
           priority: values.priority as LeadPriority,
           assignedToId,
           leadScore: values.leadScore,
           followUpDate: values.followUpDate || null,
-        },
-        "Travel Enquiry Updated",
-      );
-      toast({
-        title: "Enquiry updated",
-        description: `${values.name} (${values.destination}) updated.`,
-      });
-    } else {
-      const created = addLead({
-        customerId: linkedCustomerId,
-        name: values.name,
-        phone: values.phone,
-        whatsapp,
-        email: values.email,
-        destination: values.destination,
-        departureCity: values.departureCity,
-        travelStartDate: values.travelStartDate,
-        travelEndDate: values.travelEndDate,
-        adults: values.adults,
-        children: values.children,
-        tripType: values.tripType as TripType,
-        hotelPreference: values.hotelPreference as HotelPreference,
-        budget: values.budget,
-        packageId,
-        source: values.source as LeadSource,
-        campaignId: values.campaignId,
-        status: values.status as LeadStatus,
-        priority: values.priority as LeadPriority,
-        assignedToId,
-        leadScore: values.leadScore,
-        followUpDate: values.followUpDate || null,
-        initialNote: values.initialNote,
-      });
-      toast({
-        title: "New travel enquiry added",
-        description: `${created.name} (#TRV-${created.leadNumber}) for ${created.destination}.`,
-      });
+          },
+        );
+        toast({
+          title: "Enquiry updated",
+          description: `${values.name} (${values.destination}) updated.`,
+        });
+      } else {
+        const created = await addLead({
+          customerId: null,
+          name: values.name,
+          phone: values.phone,
+          whatsapp,
+          email: values.email,
+          destination: values.destination,
+          departureCity: values.departureCity,
+          travelStartDate: values.travelStartDate,
+          travelEndDate: values.travelEndDate,
+          adults: values.adults,
+          children: values.children,
+          tripType: values.tripType as TripType,
+          hotelPreference: values.hotelPreference as HotelPreference,
+          budget: values.budget,
+          packageId,
+          source: values.source as Lead["source"],
+          campaignId: values.campaignId === "none" ? null : values.campaignId,
+          status: values.status as LeadStatus,
+          priority: values.priority as LeadPriority,
+          assignedToId,
+          leadScore: values.leadScore,
+          followUpDate: values.followUpDate || null,
+          initialNote: values.initialNote,
+        });
+        toast({
+          title: "New travel enquiry added",
+          description: `${created.name} (#TRV-${created.leadNumber}) for ${created.destination}.`,
+        });
+      }
+      onOpenChange(false);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The lead could not be saved.";
+      setSubmitError(message);
+      toast({ title: "Lead could not be saved", description: message, variant: "destructive" });
     }
-    onOpenChange(false);
   };
 
   return (
@@ -289,40 +285,11 @@ export function LeadFormModal({
         </DialogHeader>
 
         <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4 mt-2">
-          {!isEditing && duplicateMatches.length > 0 && (
-            <div className="p-3 rounded-xl bg-amber-500/15 dark:bg-amber-500/10 border border-amber-600/30 dark:border-amber-500/25 text-xs space-y-1.5">
-              <div className="flex items-center gap-2 font-semibold text-amber-900 dark:text-amber-300">
-                <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0" />
-                Existing Customer Detected ({duplicateMatches[0].customerCode})
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-foreground">
-                  <strong>{duplicateMatches[0].name}</strong> • {duplicateMatches[0].phone} •{" "}
-                  {duplicateMatches[0].email}
-                </span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="h-7 text-xs bg-background"
-                  onClick={() => {
-                    const c = duplicateMatches[0];
-                    setLinkedCustomerId(c.id);
-                    form.setValue("name", c.name);
-                    form.setValue("phone", c.phone);
-                    form.setValue("whatsapp", c.whatsapp);
-                    form.setValue("email", c.email);
-                    if (c.city) form.setValue("departureCity", c.city);
-                    toast({ title: `Linked to customer ${c.customerCode}` });
-                  }}
-                >
-                  <UserCheck className="w-3.5 h-3.5 mr-1 text-emerald-500" />
-                  {linkedCustomerId === duplicateMatches[0].id ? "Linked" : "Link Existing Profile"}
-                </Button>
-              </div>
-            </div>
+          {(submitError || leadError) && (
+            <p role="alert" className="text-sm text-destructive">
+              {submitError || leadError}
+            </p>
           )}
-
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <Label htmlFor="lead-name">Customer Name *</Label>
@@ -518,7 +485,7 @@ export function LeadFormModal({
                   <SelectItem value="none">Custom / Flexible Itinerary</SelectItem>
                   {packages.map((pkg) => (
                     <SelectItem key={pkg.id} value={pkg.id}>
-                      {pkg.destination} — {pkg.title}
+                      {pkg.title}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -529,15 +496,15 @@ export function LeadFormModal({
               <Label>Lead Source</Label>
               <Select
                 value={form.watch("source")}
-                onValueChange={(v) => form.setValue("source", v as LeadSource)}
+                onValueChange={(v) => form.setValue("source", v)}
               >
                 <SelectTrigger className="bg-background/60">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {LEAD_SOURCES.map((src) => (
-                    <SelectItem key={src} value={src}>
-                      {src}
+                  {leadOptions.sources.map((source) => (
+                    <SelectItem key={source.id} value={source.label}>
+                      {source.label}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -551,10 +518,11 @@ export function LeadFormModal({
                 onValueChange={(v) => form.setValue("campaignId", v)}
               >
                 <SelectTrigger className="bg-background/60">
-                  <SelectValue placeholder="Select campaign" />
+                  <SelectValue placeholder="No campaign" />
                 </SelectTrigger>
                 <SelectContent>
-                  {campaigns.map((cmp) => (
+                  <SelectItem value="none">No campaign</SelectItem>
+                  {campaigns.filter((campaign) => campaign.source === form.watch("source")).map((cmp) => (
                     <SelectItem key={cmp.id} value={cmp.id}>
                       {cmp.name}
                     </SelectItem>
@@ -573,7 +541,7 @@ export function LeadFormModal({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {PIPELINE_STAGES.map((stage) => (
+                  {leadOptions.stages.map((stage) => (
                     <SelectItem key={stage.key} value={stage.key}>
                       {stage.label}
                     </SelectItem>
@@ -587,6 +555,7 @@ export function LeadFormModal({
               <Select
                 value={form.watch("assignedToId")}
                 onValueChange={(v) => form.setValue("assignedToId", v)}
+                disabled={user?.role === "Sales Executive"}
               >
                 <SelectTrigger className="bg-background/60">
                   <SelectValue />
@@ -655,8 +624,8 @@ export function LeadFormModal({
             >
               Cancel
             </Button>
-            <Button type="submit" className="bg-primary text-primary-foreground">
-              {isEditing ? "Save Changes" : "Create Enquiry"}
+            <Button type="submit" className="bg-primary text-primary-foreground" disabled={leadLoading}>
+              {leadLoading ? "Loading..." : isEditing ? "Save Changes" : "Create Enquiry"}
             </Button>
           </DialogFooter>
         </form>

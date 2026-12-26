@@ -1,8 +1,8 @@
 # ClearSight Travel CRM — Tour & Travel Agency Lead & Booking Management System
 
-ClearSight Travel CRM is a **frontend-only React application** tailored for a **Tour & Travel Agency** to manage holiday enquiries, customer conversations, tour packages, quotations, follow-up tasks, and confirmed bookings from one centralized workspace.
+ClearSight Travel CRM is a React application for a tour and travel agency. The lead workflow is connected to the Django API; remaining CRM modules are still in staged development.
 
-> **Important Note:** This project runs 100% in the browser using React, structured mock data, and browser `localStorage`. There is **no backend server, database, or live external API connection**—Facebook Lead Ads and WhatsApp Business integrations are UI placeholders and local simulations.
+> **Integration status:** Login and lead list/detail/create/edit, assignment, stage changes, activity logging, follow-ups, and archive use Django under `/api/v1/`. Lead data has no mock fallback. Packages, quotations, bookings, payments, tasks, inbox, campaigns, team, dashboard/reports, and CRM settings remain local/mock-backed for Step 3. Meta integrations are not configured. See [backend setup](./backend/README.md) for running Django and creating organization users and leads.
 
 ---
 
@@ -31,7 +31,7 @@ Travel agencies receive enquiries from multiple channels—Facebook Lead Ads, Wh
 - **8-Stage Visual Sales Pipeline:** Drag-and-drop Kanban board (`New Enquiry` → `Contacted` → `Interested` → `Qualified` → `Quote Sent` → `Negotiation` → `Booked` → `Lost`) with quick side-drawer inspection.
 - **Tour Packages, Quotations & Bookings:** Manage curated domestic and international packages, create itemized travel quotes, and convert enquiries or accepted quotes into confirmed bookings while carrying forward all customer and travel details.
 - **Simulated Omnichannel Inbox:** Local frontend simulation of WhatsApp Business and Facebook Messenger conversations with unread counters, quick replies, and traveler context.
-- **Role-Based Access Simulation:** Predefined `Admin`, `Sales Manager`, and `Sales Executive` roles with permission-aware UI controls and a navbar role switcher for testing.
+- **Role-Based Access:** Admin, Sales Manager, and Sales Executive permissions for the live lead API are enforced by Django.
 - **Dark & Light Mode + Responsive Sidebar:** Persistent Dark/Light theme toggle and a configurable sidebar (`Full Width` or `Compact` icons-only mode with smooth hover expansion).
 - **Skeleton Loaders, Search, Filters, Sorting, Pagination & CSV Export:** Built across tables and dashboards for a production-like SaaS UX.
 
@@ -47,7 +47,7 @@ Travel agencies receive enquiries from multiple channels—Facebook Lead Ads, Wh
 | **Charts** | Recharts (`2.15.2`) |
 | **Forms & Validation** | React Hook Form (`7.55.0`), Zod (`3.24.2`), `@hookform/resolvers` |
 | **Icons & Dates** | Lucide React (`0.453.0`), `date-fns` (`3.6.0`) |
-| **Persistence** | Browser `localStorage` |
+| **Persistence** | Django API for authentication and leads; browser `localStorage` for remaining prototype modules and appearance preferences |
 
 ---
 
@@ -58,7 +58,7 @@ Travel agencies receive enquiries from multiple channels—Facebook Lead Ads, Wh
 - **npm** `v9+` (tested with npm `11.19.1`)
 
 ### Environment Configuration
-No `.env` file, database server, or API keys are required because all data is mocked and persisted locally in `localStorage`.
+The live lead workflow requires the Django backend. Copy `.env.example` to `.env.local` and set `VITE_API_BASE_URL` to the backend origin (for local development, `http://localhost:8000`). The app reports an error if the variable is missing; it does not switch to demo leads.
 
 ### Installation & Running Locally
 
@@ -68,12 +68,14 @@ No `.env` file, database server, or API keys are required because all data is mo
    cd Case-Flow-Manager
    ```
 
-2. **Install dependencies:**
-   ```bash
+2. **Configure the API URL and install dependencies:**
+   ```powershell
+   copy .env.example .env.local
    npm install
    ```
+   Edit `.env.local` and set `VITE_API_BASE_URL=http://localhost:8000`.
 
-3. **Start the development server:**
+3. **Start Django and then the development server:** Follow [backend setup](./backend/README.md) to migrate the local database, create an organization and CRM admin user, then start Django. In another terminal:
    ```bash
    npm run dev
    ```
@@ -127,7 +129,7 @@ Case-Flow-Manager/
     │   ├── mockTasks.ts              # 18 follow-up tasks (overdue, upcoming, completed)
     │   ├── mockCampaigns.ts          # 8 Facebook, WhatsApp, Website, and Manual marketing campaigns
     │   ├── mockConversations.ts      # 8 simulated WhatsApp & Facebook Messenger conversation threads
-    │   ├── mockUsers.ts              # Predefined demo login credentials & 7 team members
+    │   ├── mockUsers.ts              # Legacy local team-profile seed for the prototype Team module
     │   └── mockSettings.ts           # Default workspace settings, currency (INR), stages, & integration placeholders
     ├── components/
     │   ├── common/                   # ConfirmDialog, DataPagination, EmptyState, Skeletons, StatusBadge
@@ -144,50 +146,29 @@ Case-Flow-Manager/
 
 ## 4. User Roles & Permissions
 
-ClearSight Travel CRM simulates frontend Role-Based Access Control (RBAC) in [`src/context/AuthContext.tsx`](src/context/AuthContext.tsx) and documents it in the **Settings → Team Roles** matrix.
+The live lead API enforces these permissions on the Django backend. UI-only permissions for modules not yet integrated are not security controls.
 
 | Capability | Admin | Sales Manager | Sales Executive |
 | :--- | :---: | :---: | :---: |
-| View Dashboard & Enquiries | Yes | Yes | Yes |
-| Create / Edit Enquiries & Log Notes/Calls | Yes | Yes | Yes |
-| Move Pipeline Stages & Reply in Inbox | Yes | Yes | Yes |
-| Create Tour Packages, Quotations & Bookings | Yes | Yes | Yes |
-| Assign / Reassign Enquiries Across Team (`assign_leads`) | Yes | Yes | No |
-| Manage Campaigns & Export Reports (`manage_campaigns`, `export_reports`) | Yes | Yes | No |
-| Bulk Delete Enquiries (`bulk_delete_leads`) | Yes | No | No |
-| Add / Edit / Deactivate Team Members (`manage_team`) | Yes | No | No |
-| General CRM & System Settings (`manage_settings_system`) | Yes | No | No |
-
-> **Demo Role Switcher:** Authenticated users can also preview any of the three roles at any time using **Profile Dropdown → Simulate Role** in the top navigation bar.
+| View leads in the organization | Yes | Yes | Assigned leads only |
+| Create / Edit leads, move stages, log activities, schedule follow-ups | Yes | Yes | Assigned leads only |
+| Assign / Reassign leads to an active same-organization executive | Yes | Yes | No |
+| Archive leads | Yes | No | No |
+| Manage organization users and roles in Django Admin | Yes | No | No |
 
 ---
 
 ## 5. Complete Lead Management Workflow
 
-1. **Enquiry Capture (Inbound & Manual):**
-   - **Manual Entry:** Consultants or managers click **Add Enquiry** (in the Top Navbar or Enquiries Queue) to enter customer name, phone, WhatsApp, email, destination, departure city, travel dates, adults/children, trip type, hotel preference, budget, interested package, source, campaign, priority, and follow-up date.
-   - **Facebook Lead Ads & WhatsApp Business (Simulated):** On the **Campaigns & Lead Sources** page (`/campaigns`), clicking **Simulate Incoming FB Lead** or **Simulate WhatsApp Inquiry** generates a realistic travel enquiry and adds it directly to the Enquiries Queue (auto-assigning to an active Sales Executive if enabled in Settings).
-   - **From a Tour Package:** Clicking **Enquiry** on any package card in `/packages` opens the enquiry modal pre-filled with that package and destination.
+1. **Manual lead capture:** An authorized user creates a lead from the lead list or Django Admin. Sources, stages, campaigns, packages, and valid assignees are supplied by the backend. Meta intake buttons are disabled; packages are not yet an integrated module.
 
-2. **Assignment to Travel Consultants:**
-   - Enquiries can be assigned during creation, reassigned individually in **Lead Details** (`/leads/:id`) or the **Pipeline Quick Drawer**, bulk-assigned from **Travel Enquiries** (`/leads`), or assigned directly from **Team Management** (`/team`).
+2. **Assignment:** Admins and managers assign leads from the lead UI or Django Admin to an active executive in their organization. Executives cannot assign leads.
 
-3. **Customer Outreach & Requirement Gathering:**
-   - Consultants contact customers via phone, WhatsApp, or email and log interactions in **Lead Details → Notes & Outreach** (which updates the `lastContactedAt` timestamp and moves `New Enquiry` leads to `Contacted`), or reply inside the simulated **Traveller Inbox** (`/inbox`).
-   - As requirements (dates, pax, hotel tier, budget) are confirmed, the enquiry progresses through `Contacted` → `Interested` → `Qualified` on the **Enquiry Pipeline** (`/pipeline`) via drag-and-drop or the stage menu.
+3. **Activity and stages:** Authorized lead users log calls, notes, and supported interactions in Lead Details. Stage changes and follow-ups are saved to Django and appear in the lead history. The Inbox is still simulated and is not part of this live workflow.
 
-4. **Sharing Packages & Itemized Quotations:**
-   - Consultants open **Create Quote** from an Enquiry profile, the **Tour Packages** page, or **Quotations** (`/quotations`).
-   - Selecting an enquiry auto-fills customer details, destination, dates, pax, trip type, and hotel preference; selecting a Tour Package computes base pricing. Consultants add flights/transfers, taxes, and discounts to save a `Draft` or `Sent` quotation (`#QT-2001`, etc.), automatically moving early-stage enquiries to `Quote Sent`.
+4. **Follow-ups:** Users schedule follow-ups from Lead Details. These are stored in the lead workflow history; the separate Tasks module remains local/mock-backed.
 
-5. **Follow-ups & Reminders:**
-   - Consultants schedule follow-ups (`Call`, `WhatsApp`, `Email`, `Quote Follow-up`, `Itinerary Review`, `Payment Reminder`, `Visa / Docs`) from Lead Details or the **Follow-ups & Tasks** page (`/tasks`).
-   - Overdue tasks appear in the sidebar badge and top-right notification bell popover; completing a task updates statistics and logs completion on the enquiry's activity timeline.
-
-6. **Converting Enquiries into Confirmed Bookings:**
-   - Clicking **Convert to Booking** (from **Lead Details**, **Enquiries Queue Actions**, **Pipeline Quick Drawer**, or an existing **Quotation**) opens the pre-filled **Convert Enquiry to Confirmed Booking** modal.
-   - Customer contact info (`name`, `phone`, `whatsapp`, `email`) and travel details (`destination`, `departureCity`, `packageTitle`, `travelStartDate`, `travelEndDate`, `adults`, `children`, `tripType`, `hotelPreference`, `totalAmount`) carry forward automatically.
-   - Confirming creates a new booking (`#BK-3008`, etc.) in `/bookings`, calculates payment status (`Pending`, `Partial`, `Paid`), marks any linked quotation as `Accepted`, updates the enquiry status to `Booked` (`converted`), increments campaign/package counts, and records the conversion on the enquiry's timeline.
+Quotations, booking conversion, payments, and the rest of the business modules are pending Step 3 and must not be treated as server-backed.
 
 ---
 
@@ -195,9 +176,9 @@ ClearSight Travel CRM simulates frontend Role-Based Access Control (RBAC) in [`s
 
 | Role | Primary Workflow Responsibilities |
 | :--- | :--- |
-| **Sales Executive (Travel Consultant)** | Picks up assigned enquiries, communicates via Inbox/calls, collects travel dates/pax/hotel preferences, logs notes, schedules follow-ups, sends quotes, and converts closed enquiries to bookings. |
-| **Sales Manager (Holidays Head)** | Monitors Dashboard & Reports, tracks pipeline bottlenecks, assigns unassigned or bulk enquiries across consultants, manages campaigns, and reviews quotation/booking revenue. |
-| **Admin (Agency Director)** | Oversees all operations, adds/edits/deactivates team members, configures general CRM settings (workspace name, currency, timezone, auto-assignment, lead sources, integration placeholders), and performs bulk deletions or demo resets. |
+| **Sales Executive (Travel Consultant)** | Views assigned leads; edits them, changes stages, logs interactions, and schedules follow-ups. Cannot assign/archive or manage team/settings. |
+| **Sales Manager (Holidays Head)** | Works all organization leads and assigns them to active same-organization executives. |
+| **Admin (Agency Director)** | Works organization leads and manages organization users in Django Admin. Lead archive is Admin-only. |
 
 ---
 
@@ -205,18 +186,18 @@ ClearSight Travel CRM simulates frontend Role-Based Access Control (RBAC) in [`s
 
 | Module | Route | Key Capabilities |
 | :--- | :--- | :--- |
-| **Login** | `/login` | Email/password validation, show/hide password, Remember Me, Forgot Password simulation, Dark/Light toggle, and 1-click demo credential cards. |
+| **Login** | `/login` | Backend email/password login, Remember Me email preference, and appearance toggle. No demo credential cards or password-reset simulation. |
 | **Dashboard** | `/` | KPI cards (Total Enquiries, New Today, Contacted, Active Quotes, Confirmed Bookings, Booked Revenue, Conversion Rate), 14-day acquisition trend chart, source donut chart, top destinations chart, pipeline stage chart, consultant performance bars, recent enquiries, and activity feed. |
-| **Travel Enquiries (Leads)** | `/leads` | Search, multi-filtering (Destination, Status, Trip Type, Source, Consultant, Travel Date Range), column sorting, configurable pagination (`10`/`20`/`50`), bulk status/assignment/delete, CSV export, and Add/Edit Enquiry modal. |
-| **Enquiry Details** | `/leads/:id` | Full traveler & itinerary profile, status/consultant controls, quick **Create Quote** & **Convert to Booking** buttons, Mark Lost modal, Activity Timeline, Notes & Interaction logger, linked Quotes/Bookings tab, and Follow-up scheduler. |
+| **Travel Enquiries (Leads)** | `/leads` | Backend-backed search and filters, sorting, pagination, lead creation/editing, assignment, archive permissions, and CSV export. |
+| **Enquiry Details** | `/leads/:id` | Backend-backed lead profile, status/assignee controls, Activity Timeline, call/note and interaction logger, and follow-up scheduler. Quote/booking actions are not part of this milestone. |
 | **Enquiry Pipeline** | `/pipeline` | 8-column Kanban board (`New Enquiry` through `Booked` & `Lost`) with stage totals, HTML5 drag-and-drop, card move menu, filters, and Quick Inspection side drawer. |
 | **Traveller Inbox** | `/inbox` | Simulated WhatsApp Business & Facebook Messenger workspace with channel/unread filters, search, message history bubbles, quick replies, message composer, and traveler context sidebar. |
 | **Tour Packages** | `/packages` | Browse domestic & international itineraries (Kashmir, Gulmarg, Pahalgam, Ladakh, Goa, Dubai, Kerala, Manali, Bali, Singapore, Andaman, Rajasthan), filter by region/trip type, toggle active status, add/edit packages, and launch Quote/Enquiry modals. |
 | **Travel Quotations** | `/quotations` | Quote KPIs, search & status filter, pagination, itemized quote breakdown preview, Draft → Sent status updates, and direct **Convert to Booking** workflow. |
 | **Confirmed Bookings** | `/bookings` | Active booking & revenue KPIs, payment/booking status filters, pagination, **Record Payment** modal, **Issue Vouchers** action, and booking details modal. |
 | **Follow-ups & Tasks** | `/tasks` | Overdue/Upcoming/Completed/Reminders KPIs, tab & priority/assignee filters, search, pagination, task creation/editing, simulated reminder toast trigger, and completion toggle. |
-| **Campaigns & Sources** | `/campaigns` | Facebook Lead Ads & WhatsApp Business API placeholder integration cards (with simulated incoming lead buttons), campaign KPIs, active/pause toggles, and campaign creation. |
-| **Team Management** | `/team` | Consultant directory, role badges, live assigned/booked/revenue metrics, active/inactive toggle, Add/Edit member modal, and direct **Assign Leads** modal. |
+| **Campaigns & Sources** | `/campaigns` | Prototype campaign KPIs and placeholder integrations; simulated incoming lead actions are disabled/not configured. |
+| **Team Management** | `/team` | Prototype local team screen. Create/manage live CRM users and roles in Django Admin. |
 | **Reports & Analytics** | `/reports` | Date-range (`7d`, `30d`, `90d`, `All`) & source filters, conversion funnel, source performance, monthly trends, status distribution, destination performance chart, consultant & campaign tables, and CSV export. |
 | **Settings** | `/settings` | 7 tabs: Profile, General (including **Appearance Theme** & **Sidebar Width**), Lead Statuses, Lead Sources, Notifications, Team Roles matrix, Integration Placeholders, plus **Reset Demo Data**. |
 
@@ -224,9 +205,8 @@ ClearSight Travel CRM simulates frontend Role-Based Access Control (RBAC) in [`s
 
 ## 8. Data Management & Limitations
 
-### Initial Mock Dataset
-On first launch, the application seeds:
-- **48** travel enquiries (`src/data/mockLeads.ts`)
+### Remaining prototype data
+The following non-lead modules still seed local data:
 - **12** tour packages (`src/data/mockPackages.ts`)
 - **10** quotations (`src/data/mockQuotations.ts`)
 - **7** confirmed bookings (`src/data/mockBookings.ts`)
@@ -235,50 +215,16 @@ On first launch, the application seeds:
 - **8** WhatsApp/Messenger conversations (`src/data/mockConversations.ts`)
 - **7** team members (`6` active, `1` inactive in `src/data/mockUsers.ts`)
 
-### LocalStorage Persistence
-All changes persist automatically in the browser under these keys:
-- `clearsight_travel_crm_v1_auth_user` & `clearsight_travel_crm_v1_remember_email`
-- `clearsight_travel_crm_v1_leads`
-- `clearsight_travel_crm_v1_packages`
-- `clearsight_travel_crm_v1_quotations`
-- `clearsight_travel_crm_v1_bookings`
-- `clearsight_travel_crm_v1_tasks`
-- `clearsight_travel_crm_v1_campaigns`
-- `clearsight_travel_crm_v1_conversations`
-- `clearsight_travel_crm_v1_team`
-- `clearsight_travel_crm_v1_settings`
-- `clearsight_travel_crm_v1_theme` (`"dark"` | `"light"`)
-- `clearsight_travel_crm_v1_sidebar_mode` (`"expanded"` | `"compact"`)
+The live lead workflow is served by Django and is shared by signed-in users according to organization and role. Authentication tokens are not stored in localStorage; the refresh token is an HttpOnly cookie and the access token is held in memory. The remembered login email and appearance preferences remain browser-local. Other business modules listed above still use browser storage and are not yet authoritative server data. Do not rely on their local values as shared CRM records.
 
-You can restore the initial seed dataset at any time via **Settings → Reset Demo Data**.
-
-### Frontend-Only Limitations
-- Data is stored per-browser in `localStorage`; clearing browser storage resets changes and data is not shared across devices.
-- Facebook Lead Ads, Facebook Messenger, WhatsApp Business API, Forgot Password emails, and task reminders are **UI simulations only**—no external webhooks, messages, or emails are actually sent.
-- Authentication is simulated on the client for prototype demonstration and should not be used as production security without a real backend.
+Facebook Lead Ads, Facebook Messenger, WhatsApp Business API, and reminders are not live integrations. Legacy credentials in old mock files are not valid; create real users in Django Admin.
 
 ---
 
-## 9. Demo Login Credentials
+## 9. Remaining milestones
 
-These predefined accounts are configured in [`src/data/mockUsers.ts`](src/data/mockUsers.ts):
-
-| Role | Name | Email | Password | Status |
-| :--- | :--- | :--- | :--- | :--- |
-| **Admin** | Elena Vance | `admin@clearsightcrm.com` | `Admin@123` | Active |
-| **Sales Manager** | Marcus Holloway | `manager@clearsightcrm.com` | `Manager@123` | Active |
-| **Sales Executive** | Priya Nair | `exec@clearsightcrm.com` | `Exec@123` | Active |
-| **Sales Executive** | Devon Brooks | `devon.brooks@clearsightcrm.com` | `Exec@123` | Active |
-| **Sales Executive** | Sofia Alvarez | `sofia.alvarez@clearsightcrm.com` | `Exec@123` | Active |
-| **Sales Executive** | Liam O'Connor | `liam.oconnor@clearsightcrm.com` | `Exec@123` | Active |
-| **Sales Executive** | Hannah Park | `hannah.park@clearsightcrm.com` | `Exec@123` | Inactive (login blocked) |
-
----
-
-## 10. Future Improvements
-
-- **Backend & Database Implementation:** Connect the React frontend to a REST/GraphQL API (Node.js/Express or FastAPI) backed by PostgreSQL with JWT/session authentication and server-enforced RBAC.
-- **Meta Facebook Lead Ads Webhook:** Subscribe to Meta Graph API `leadgen` webhooks to ingest real-time Facebook Lead Form submissions directly into the Enquiries Queue.
-- **WhatsApp Business Cloud API & Messenger Integration:** Replace simulated inbox threads with live two-way messaging, template messages, and delivery receipts via Meta Cloud APIs.
+- **Step 3:** Connect the remaining modules one at a time, with tests before starting the next.
+- **Step 4:** Add Meta provider stubs and webhook verification without making live provider calls.
+- **Step 5:** Production settings, deployment, PostgreSQL, static files, HTTPS, and operational hardening.
 - **PDF Quotation & Hotel Voucher Generation:** Generate downloadable branded PDF itineraries, itemized quotes, and hotel/flight vouchers for confirmed bookings.
 - **Payment Gateway & Automated Reminders:** Integrate payment links (Razorpay/Stripe) for booking advances and trigger scheduled WhatsApp/email reminders for follow-ups and balance due dates.
