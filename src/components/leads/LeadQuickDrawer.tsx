@@ -13,7 +13,8 @@ import {
 } from "lucide-react";
 import { Lead, LeadStatus } from "@/types/crm";
 import { useCrm } from "@/context/CrmContext";
-import { PIPELINE_STAGES, formatCurrency, formatPax } from "@/utils/crmHelpers";
+import { useAuth } from "@/context/AuthContext";
+import { formatCurrency, formatPax } from "@/utils/crmHelpers";
 import {
   Sheet,
   SheetContent,
@@ -38,7 +39,6 @@ import {
   SourceBadge,
   TripTypeBadge,
 } from "@/components/common/StatusBadge";
-import { ConvertToBookingModal } from "@/components/leads/ConvertToBookingModal";
 import { useToast } from "@/hooks/use-toast";
 
 interface LeadQuickDrawerProps {
@@ -48,20 +48,24 @@ interface LeadQuickDrawerProps {
 }
 
 export function LeadQuickDrawer({ lead, open, onOpenChange }: LeadQuickDrawerProps) {
-  const { teamMembers, settings, updateLead, addLeadNote } = useCrm();
+  const { leadOptions, settings, updateLead, addLeadNote } = useCrm();
+  const { user } = useAuth();
   const { toast } = useToast();
   const [quickNote, setQuickNote] = useState("");
-  const [convertOpen, setConvertOpen] = useState(false);
 
   if (!lead) return null;
-  const activeMembers = teamMembers.filter((m) => m.active);
+  const activeMembers = leadOptions.assignees;
 
-  const handleAddNote = (e: React.FormEvent) => {
+  const handleAddNote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!quickNote.trim()) return;
-    addLeadNote(lead.id, quickNote);
-    setQuickNote("");
-    toast({ title: "Quick note added" });
+    try {
+      await addLeadNote(lead.id, quickNote);
+      setQuickNote("");
+      toast({ title: "Quick note added" });
+    } catch (error) {
+      toast({ title: "Note could not be saved", description: error instanceof Error ? error.message : "The note was not saved.", variant: "destructive" });
+    }
   };
 
   return (
@@ -126,19 +130,18 @@ export function LeadQuickDrawer({ lead, open, onOpenChange }: LeadQuickDrawerPro
                 <Select
                   value={lead.status}
                   onValueChange={(v) => {
-                    if (v === "converted") {
-                      setConvertOpen(true);
-                      return;
-                    }
-                    updateLead(lead.id, { status: v as LeadStatus });
-                    toast({ title: "Pipeline stage updated" });
+                    void updateLead(lead.id, { status: v as LeadStatus })
+                      .then(() => toast({ title: "Pipeline stage updated" }))
+                      .catch((error: unknown) =>
+                        toast({ title: "Stage update failed", description: error instanceof Error ? error.message : "The stage was not changed.", variant: "destructive" }),
+                      );
                   }}
                 >
                   <SelectTrigger className="bg-background/60 h-9 text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {PIPELINE_STAGES.map((s) => (
+                    {leadOptions.stages.map((s) => (
                       <SelectItem key={s.key} value={s.key}>
                         {s.label}
                       </SelectItem>
@@ -151,9 +154,13 @@ export function LeadQuickDrawer({ lead, open, onOpenChange }: LeadQuickDrawerPro
                 <Label className="text-xs text-muted-foreground">Consultant</Label>
                 <Select
                   value={lead.assignedToId || "unassigned"}
+                  disabled={user?.role === "Sales Executive"}
                   onValueChange={(v) => {
-                    updateLead(lead.id, { assignedToId: v === "unassigned" ? null : v });
-                    toast({ title: "Consultant reassigned" });
+                    void updateLead(lead.id, { assignedToId: v === "unassigned" ? null : v })
+                      .then(() => toast({ title: "Consultant reassigned" }))
+                      .catch((error: unknown) =>
+                        toast({ title: "Assignment failed", description: error instanceof Error ? error.message : "The lead was not reassigned.", variant: "destructive" }),
+                      );
                   }}
                 >
                   <SelectTrigger className="bg-background/60 h-9 text-xs">
@@ -203,7 +210,8 @@ export function LeadQuickDrawer({ lead, open, onOpenChange }: LeadQuickDrawerPro
               {lead.status !== "converted" && (
                 <Button
                   className="w-full bg-emerald-600 hover:bg-emerald-500 text-white"
-                  onClick={() => setConvertOpen(true)}
+                  disabled
+                  title="Booking API is part of a later milestone"
                 >
                   <CheckCircle2 className="w-4 h-4 mr-1.5" />
                   Convert to Booking
@@ -220,7 +228,6 @@ export function LeadQuickDrawer({ lead, open, onOpenChange }: LeadQuickDrawerPro
         </SheetContent>
       </Sheet>
 
-      <ConvertToBookingModal open={convertOpen} onOpenChange={setConvertOpen} lead={lead} />
     </>
   );
 }

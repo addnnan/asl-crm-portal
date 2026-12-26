@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import {
   ActivityType,
   AuditLogEntityType,
@@ -35,7 +35,6 @@ import {
   WhatsAppReminder,
   WhatsAppTemplate,
 } from "@/types/crm";
-import { INITIAL_LEADS } from "@/data/mockLeads";
 import { INITIAL_CUSTOMERS } from "@/data/mockCustomers";
 import { INITIAL_ITINERARIES } from "@/data/mockItineraries";
 import { INITIAL_HOTELS, INITIAL_SUPPLIERS } from "@/data/mockSuppliers";
@@ -52,11 +51,36 @@ import {
 import { INITIAL_TASKS } from "@/data/mockTasks";
 import { INITIAL_CAMPAIGNS } from "@/data/mockCampaigns";
 import { INITIAL_CONVERSATIONS } from "@/data/mockConversations";
-import { INITIAL_TEAM_MEMBERS } from "@/data/mockUsers";
 import { INITIAL_SETTINGS } from "@/data/mockSettings";
 import { clearCrmDataStorage, loadFromStorage, saveToStorage, STORAGE_KEYS } from "@/utils/storage";
 import { getStageMeta } from "@/utils/crmHelpers";
 import { useAuth } from "./AuthContext";
+import { ApiError, ApiUser, apiDelete, apiGet, apiPatch, apiPost } from "@/api/client";
+
+interface LeadApiRecord extends Omit<Lead, "budget" | "campaignId" | "travelStartDate" | "travelEndDate"> {
+  budget: string | number;
+  campaignId: string | null;
+  travelStartDate: string | null;
+  travelEndDate: string | null;
+}
+
+interface LeadApiPage {
+  count: number;
+  next: string | null;
+  results: LeadApiRecord[];
+}
+
+interface LeadApiOptions {
+  sources: { id: string; key: string; label: string; enabled: boolean }[];
+  stages: { id: string; key: LeadStatus; label: string; position: number; enabled: boolean }[];
+  campaigns: { id: string; name: string; source: string }[];
+  packages: { id: string; title: string }[];
+  assignees: User[];
+}
+
+interface LeadApiOptionsResponse extends Omit<LeadApiOptions, "assignees"> {
+  assignees: ApiUser[];
+}
 
 export interface NewLeadInput {
   customerId?: string | null;
@@ -75,7 +99,7 @@ export interface NewLeadInput {
   hotelPreference: HotelPreference;
   packageId?: string | null;
   source: LeadSource;
-  campaignId: string;
+  campaignId: string | null;
   status: LeadStatus;
   priority: LeadPriority;
   assignedToId: string | null;
@@ -167,6 +191,10 @@ export interface NewCustomerInput {
 
 interface CrmContextValue {
   leads: Lead[];
+  leadOptions: LeadApiOptions;
+  leadLoading: boolean;
+  leadError: string;
+  refreshLeads: () => Promise<void>;
   customers: Customer[];
   itineraries: Itinerary[];
   suppliers: Supplier[];
@@ -213,18 +241,18 @@ interface CrmContextValue {
   addHotel: (input: Omit<HotelProperty, "id">) => HotelProperty;
   updateHotel: (id: string, updates: Partial<HotelProperty>) => void;
 
-  addLead: (input: NewLeadInput) => Lead;
-  updateLead: (id: string, updates: Partial<Lead>, activityTitle?: string) => void;
-  deleteLeads: (ids: string[]) => void;
-  bulkUpdateLeadStatus: (ids: string[], status: LeadStatus) => void;
-  bulkAssignLeads: (ids: string[], assignedToId: string | null) => void;
-  addLeadNote: (leadId: string, text: string) => void;
+  addLead: (input: NewLeadInput) => Promise<Lead>;
+  updateLead: (id: string, updates: Partial<Lead>, activityTitle?: string) => Promise<void>;
+  deleteLeads: (ids: string[]) => Promise<void>;
+  bulkUpdateLeadStatus: (ids: string[], status: LeadStatus) => Promise<void>;
+  bulkAssignLeads: (ids: string[], assignedToId: string | null) => Promise<void>;
+  addLeadNote: (leadId: string, text: string) => Promise<void>;
   addLeadInteraction: (
     leadId: string,
     type: Extract<ActivityType, "call" | "email" | "whatsapp" | "meeting">,
     summary: string,
-  ) => void;
-  markLeadLost: (leadId: string, reason: string) => void;
+  ) => Promise<void>;
+  markLeadLost: (leadId: string, reason: string) => Promise<void>;
 
   addPackage: (input: Omit<TourPackage, "id" | "bookingsCount">) => TourPackage;
   updatePackage: (id: string, updates: Partial<TourPackage>) => void;
@@ -277,7 +305,6 @@ interface CrmContextValue {
 
   addCampaign: (input: Omit<Campaign, "id">) => Campaign;
   updateCampaign: (id: string, updates: Partial<Campaign>) => void;
-  simulateIncomingLead: (source: "Facebook Lead Ads" | "WhatsApp Business") => Lead;
 
   addTeamMember: (input: Omit<User, "id" | "joinedAt" | "avatarColor">) => User;
   updateTeamMember: (id: string, updates: Partial<User>) => void;
@@ -321,6 +348,38 @@ function normalizeDigits(phone: string | undefined): string {
   return (phone || "").replace(/\D/g, "").slice(-10);
 }
 
+function mapApiLead(record: LeadApiRecord): Lead {
+  return {
+    ...record,
+    budget: Number(record.budget),
+    campaignId: record.campaignId,
+    travelStartDate: record.travelStartDate || "",
+    travelEndDate: record.travelEndDate || "",
+    followUpDate: record.followUpDate?.slice(0, 10) || null,
+  };
+}
+
+function toApiDateTime(value: string | null | undefined): string | null | undefined {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  return `${value}T12:00:00.000Z`;
+}
+
+function getApiErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (typeof error.data === "object" && error.data) {
+      const body = error.data as Record<string, unknown>;
+      const detail = body.detail;
+      if (typeof detail === "string") return detail;
+      const firstError = Object.values(body).flatMap((value) =>
+        Array.isArray(value) ? value : [value],
+      )[0];
+      if (typeof firstError === "string") return firstError;
+    }
+    return error.message;
+  }
+  return error instanceof Error ? error.message : "The request could not be completed.";
+}
+
 function mergeSettings(raw: Partial<CrmSettings> | null | undefined): CrmSettings {
   const src = raw || {};
   return {
@@ -362,9 +421,16 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
   const actorName = user?.name || "Elena Vance";
   const actorRole = user?.role || "Admin";
 
-  const [leads, setLeads] = useState<Lead[]>(() =>
-    loadFromStorage(STORAGE_KEYS.LEADS, INITIAL_LEADS),
-  );
+  const [leads, setLeads] = useState<Lead[]>([]);
+  const [leadOptions, setLeadOptions] = useState<LeadApiOptions>({
+    sources: [],
+    stages: [],
+    campaigns: [],
+    packages: [],
+    assignees: [],
+  });
+  const [leadLoading, setLeadLoading] = useState(true);
+  const [leadError, setLeadError] = useState("");
   const [customers, setCustomers] = useState<Customer[]>(() =>
     loadFromStorage(STORAGE_KEYS.CUSTOMERS, INITIAL_CUSTOMERS),
   );
@@ -410,14 +476,11 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() =>
     loadFromStorage(STORAGE_KEYS.AUDIT_LOGS, INITIAL_AUDIT_LOGS),
   );
-  const [teamMembers, setTeamMembers] = useState<User[]>(() =>
-    loadFromStorage(STORAGE_KEYS.TEAM, INITIAL_TEAM_MEMBERS),
-  );
+  const [teamMembers, setTeamMembers] = useState<User[]>([]);
   const [settings, setSettings] = useState<CrmSettings>(() =>
     mergeSettings(loadFromStorage<Partial<CrmSettings>>(STORAGE_KEYS.SETTINGS, INITIAL_SETTINGS)),
   );
 
-  useEffect(() => saveToStorage(STORAGE_KEYS.LEADS, leads), [leads]);
   useEffect(() => saveToStorage(STORAGE_KEYS.CUSTOMERS, customers), [customers]);
   useEffect(() => saveToStorage(STORAGE_KEYS.ITINERARIES, itineraries), [itineraries]);
   useEffect(() => saveToStorage(STORAGE_KEYS.SUPPLIERS, suppliers), [suppliers]);
@@ -439,8 +502,57 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     [whatsappReminders],
   );
   useEffect(() => saveToStorage(STORAGE_KEYS.AUDIT_LOGS, auditLogs), [auditLogs]);
-  useEffect(() => saveToStorage(STORAGE_KEYS.TEAM, teamMembers), [teamMembers]);
   useEffect(() => saveToStorage(STORAGE_KEYS.SETTINGS, settings), [settings]);
+
+  const refreshLeads = useCallback(async () => {
+    if (!user) {
+      setLeads([]);
+      setLeadOptions({ sources: [], stages: [], campaigns: [], packages: [], assignees: [] });
+      setTeamMembers([]);
+      setLeadLoading(false);
+      setLeadError("");
+      return;
+    }
+
+    setLeadLoading(true);
+    setLeadError("");
+    try {
+      const [firstPage, responseOptions] = await Promise.all([
+        apiGet<LeadApiPage>("/leads/?page=1"),
+        apiGet<LeadApiOptionsResponse>("/leads/options/"),
+      ]);
+      const records = [...firstPage.results];
+      let page = 2;
+      while (firstPage.next && records.length < firstPage.count) {
+        const nextPage = await apiGet<LeadApiPage>(`/leads/?page=${page}`);
+        records.push(...nextPage.results);
+        if (!nextPage.next) break;
+        page += 1;
+      }
+
+      const currentUser: User = { ...user };
+      const apiMembers = responseOptions.assignees.map((member) => ({
+        ...member,
+        monthlyTarget: Number(member.monthlyTarget),
+      }));
+      const options: LeadApiOptions = { ...responseOptions, assignees: apiMembers };
+      const membersById = new Map(
+        [currentUser, ...apiMembers].map((member) => [member.id, member]),
+      );
+      setLeads(records.map(mapApiLead));
+      setLeadOptions(options);
+      setTeamMembers(Array.from(membersById.values()));
+    } catch (error) {
+      setLeadError(getApiErrorMessage(error));
+      throw error;
+    } finally {
+      setLeadLoading(false);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void refreshLeads().catch(() => undefined);
+  }, [refreshLeads]);
 
   const logAudit = (
     entityType: AuditLogEntityType,
@@ -1093,6 +1205,138 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         reason.trim() || "Closed lost.",
       );
     }
+  };
+
+  const createLeadFromApi = async (input: NewLeadInput): Promise<Lead> => {
+    try {
+      const record = await apiPost<LeadApiRecord>("/leads/", {
+        ...input,
+        campaignId: input.campaignId || null,
+        packageId: input.packageId || null,
+        followUpDate: toApiDateTime(input.followUpDate),
+      });
+      const created = mapApiLead(record);
+      setLeads((previous) => [created, ...previous.filter((lead) => lead.id !== created.id)]);
+      setLeadError("");
+      return created;
+    } catch (error) {
+      setLeadError(getApiErrorMessage(error));
+      throw error;
+    }
+  };
+
+  const updateLeadFromApi = async (
+    id: string,
+    updates: Partial<Lead>,
+  ): Promise<void> => {
+    const payload: Record<string, unknown> = { ...updates };
+    delete payload.leadNumber;
+    delete payload.campaignName;
+    delete payload.createdAt;
+    delete payload.lastContactedAt;
+    delete payload.notes;
+    delete payload.activities;
+    if (updates.followUpDate !== undefined) {
+      payload.followUpDate = toApiDateTime(updates.followUpDate);
+    }
+    if (updates.campaignId === "") payload.campaignId = null;
+    try {
+      const record = await apiPatch<LeadApiRecord>(`/leads/${id}/`, payload);
+      const updated = mapApiLead(record);
+      setLeads((previous) => previous.map((lead) => lead.id === id ? updated : lead));
+      setLeadError("");
+    } catch (error) {
+      setLeadError(getApiErrorMessage(error));
+      throw error;
+    }
+  };
+
+  const deleteLeadsFromApi = async (ids: string[]): Promise<void> => {
+    try {
+      await Promise.all(ids.map((id) => apiDelete(`/leads/${id}/`)));
+      setLeads((previous) => previous.filter((lead) => !ids.includes(lead.id)));
+      setLeadError("");
+    } catch (error) {
+      setLeadError(getApiErrorMessage(error));
+      await refreshLeads().catch(() => undefined);
+      throw error;
+    }
+  };
+
+  const bulkUpdateLeadStatusFromApi = async (
+    ids: string[],
+    status: LeadStatus,
+  ): Promise<void> => {
+    try {
+      await Promise.all(ids.map((id) => updateLeadFromApi(id, { status })));
+    } catch (error) {
+      await refreshLeads().catch(() => undefined);
+      throw error;
+    }
+  };
+
+  const bulkAssignLeadsFromApi = async (
+    ids: string[],
+    assignedToId: string | null,
+  ): Promise<void> => {
+    try {
+      await Promise.all(
+        ids.map((id) =>
+          apiPost<LeadApiRecord>(`/leads/${id}/assign/`, { assignedToId }),
+        ),
+      );
+      await refreshLeads();
+      setLeadError("");
+    } catch (error) {
+      setLeadError(getApiErrorMessage(error));
+      await refreshLeads().catch(() => undefined);
+      throw error;
+    }
+  };
+
+  const addLeadActivityFromApi = async (
+    leadId: string,
+    type: "note" | "call" | "email" | "whatsapp" | "meeting",
+    title: string,
+    description: string,
+  ): Promise<void> => {
+    try {
+      await apiPost(`/leads/${leadId}/activities/`, { type, title, description });
+      const record = await apiGet<LeadApiRecord>(`/leads/${leadId}/`);
+      const updated = mapApiLead(record);
+      setLeads((previous) => previous.map((lead) => lead.id === leadId ? updated : lead));
+      setLeadError("");
+    } catch (error) {
+      setLeadError(getApiErrorMessage(error));
+      throw error;
+    }
+  };
+
+  const addLeadNoteFromApi = async (leadId: string, text: string): Promise<void> => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    await addLeadActivityFromApi(leadId, "note", "Note added", trimmed);
+  };
+
+  const addLeadInteractionFromApi = async (
+    leadId: string,
+    type: Extract<ActivityType, "call" | "email" | "whatsapp" | "meeting">,
+    summary: string,
+  ): Promise<void> => {
+    const titles = {
+      call: "Phone Call Logged",
+      email: "Email Logged",
+      whatsapp: "WhatsApp Discussion",
+      meeting: "Consultation / Video Call",
+    };
+    await addLeadActivityFromApi(leadId, type, titles[type], summary.trim());
+  };
+
+  const markLeadLostFromApi = async (leadId: string, reason: string): Promise<void> => {
+    await updateLeadFromApi(leadId, {
+      status: "lost",
+      lostReason: reason.trim() || "Marked as lost",
+    });
   };
 
   // Tour Packages
@@ -1875,96 +2119,6 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     setCampaigns((prev) => prev.map((c) => (c.id === id ? { ...c, ...updates } : c)));
   };
 
-  const simulateIncomingLead = (source: "Facebook Lead Ads" | "WhatsApp Business") => {
-    const samples = [
-      {
-        name: "Riya & Arjun Bhat",
-        destination: "Kashmir",
-        departureCity: "Mumbai",
-        tripType: "Honeymoon" as TripType,
-        hotel: "Houseboat / Boutique" as HotelPreference,
-        budget: 92000,
-        pkgId: "pkg-1",
-      },
-      {
-        name: "Keshav & Family",
-        destination: "Dubai",
-        departureCity: "New Delhi",
-        tripType: "Family" as TripType,
-        hotel: "5-Star" as HotelPreference,
-        budget: 245000,
-        pkgId: "pkg-6",
-      },
-      {
-        name: "Niharika Joshi",
-        destination: "Gulmarg",
-        departureCity: "Bengaluru",
-        tripType: "Family" as TripType,
-        hotel: "4-Star" as HotelPreference,
-        budget: 115000,
-        pkgId: "pkg-2",
-      },
-      {
-        name: "Saurabh & Friends",
-        destination: "Ladakh",
-        departureCity: "Pune",
-        tripType: "Group" as TripType,
-        hotel: "4-Star" as HotelPreference,
-        budget: 185000,
-        pkgId: "pkg-4",
-      },
-    ];
-    const pick = samples[Math.floor(Math.random() * samples.length)];
-    const activeReps = teamMembers.filter((m) => m.active && m.role === "Sales Executive");
-    const assignee = activeReps[Math.floor(Math.random() * activeReps.length)];
-    const matchingCampaign = campaigns.find((c) => c.source === source) || campaigns[0];
-    const randSuffix = Math.floor(10000 + Math.random() * 89999);
-    const start = new Date(Date.now() + 21 * 86400 * 1000).toISOString().slice(0, 10);
-    const end = new Date(Date.now() + 26 * 86400 * 1000).toISOString().slice(0, 10);
-
-    const lead = addLead({
-      name: pick.name,
-      phone: `+91 98201 ${randSuffix}`,
-      whatsapp: `+91 98201 ${randSuffix}`,
-      email: `${pick.name.toLowerCase().replace(/[^a-z]+/g, ".")}@gmail.com`,
-      destination: pick.destination,
-      departureCity: pick.departureCity,
-      travelStartDate: start,
-      travelEndDate: end,
-      adults: 2,
-      children: pick.tripType === "Family" ? 2 : 0,
-      tripType: pick.tripType,
-      budget: pick.budget,
-      hotelPreference: pick.hotel,
-      packageId: pick.pkgId,
-      source,
-      campaignId: matchingCampaign.id,
-      status: "new",
-      priority: "high",
-      assignedToId: settings.autoAssignNewLeads && assignee ? assignee.id : null,
-      leadScore: 86,
-      followUpDate: new Date().toISOString().slice(0, 10),
-      initialNote: `Simulated incoming ${source} travel enquiry for ${pick.destination}.`,
-    });
-
-    setSettings((prev) => ({
-      ...prev,
-      integrations: {
-        ...prev.integrations,
-        facebook:
-          source === "Facebook Lead Ads"
-            ? { ...prev.integrations.facebook, lastSyncedAt: new Date().toISOString() }
-            : prev.integrations.facebook,
-        whatsapp:
-          source === "WhatsApp Business"
-            ? { ...prev.integrations.whatsapp, lastSyncedAt: new Date().toISOString() }
-            : prev.integrations.whatsapp,
-      },
-    }));
-
-    return lead;
-  };
-
   // Team
   const addTeamMember = (
     input: Omit<User, "id" | "joinedAt" | "avatarColor">,
@@ -2000,7 +2154,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
 
   const resetDemoData = () => {
     clearCrmDataStorage();
-    setLeads(INITIAL_LEADS);
+    void refreshLeads().catch(() => undefined);
     setCustomers(INITIAL_CUSTOMERS);
     setItineraries(INITIAL_ITINERARIES);
     setSuppliers(INITIAL_SUPPLIERS);
@@ -2016,7 +2170,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     setWhatsappTemplates(INITIAL_WHATSAPP_TEMPLATES);
     setWhatsappReminders(INITIAL_WHATSAPP_REMINDERS);
     setAuditLogs(INITIAL_AUDIT_LOGS);
-    setTeamMembers(INITIAL_TEAM_MEMBERS);
+    setTeamMembers([]);
     setSettings(INITIAL_SETTINGS);
   };
 
@@ -2024,6 +2178,10 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     <CrmContext.Provider
       value={{
         leads,
+        leadOptions,
+        leadLoading,
+        leadError,
+        refreshLeads,
         customers,
         itineraries,
         suppliers,
@@ -2058,14 +2216,14 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         updateSupplier,
         addHotel,
         updateHotel,
-        addLead,
-        updateLead,
-        deleteLeads,
-        bulkUpdateLeadStatus,
-        bulkAssignLeads,
-        addLeadNote,
-        addLeadInteraction,
-        markLeadLost,
+        addLead: createLeadFromApi,
+        updateLead: updateLeadFromApi,
+        deleteLeads: deleteLeadsFromApi,
+        bulkUpdateLeadStatus: bulkUpdateLeadStatusFromApi,
+        bulkAssignLeads: bulkAssignLeadsFromApi,
+        addLeadNote: addLeadNoteFromApi,
+        addLeadInteraction: addLeadInteractionFromApi,
+        markLeadLost: markLeadLostFromApi,
         addPackage,
         updatePackage,
         addQuotation,
@@ -2094,7 +2252,6 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         updateWhatsAppReminderStatus,
         addCampaign,
         updateCampaign,
-        simulateIncomingLead,
         addTeamMember,
         updateTeamMember,
         updateSettings,

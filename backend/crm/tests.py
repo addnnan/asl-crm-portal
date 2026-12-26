@@ -3,9 +3,20 @@ from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.utils import timezone
+from django.urls import reverse
 from .models import Activity, Consultant, Customer, Deal, Lead, LeadSource, Organization, PipelineStage, Task
 from .services import complete_task, convert_lead, ingest_lead, lead_report, pipeline_value
 from .serializers import CustomerSerializer, LeadSerializer, TaskSerializer
+
+
+class DjangoAdminTests(TestCase):
+    def test_root_redirects_to_admin(self):
+        response = self.client.get("/")
+        self.assertRedirects(response, reverse("admin:index"), fetch_redirect_response=False)
+
+    def test_admin_login_page_is_available(self):
+        response = self.client.get(reverse("admin:login"))
+        self.assertEqual(response.status_code, 200)
 
 
 class CRMServiceTests(TestCase):

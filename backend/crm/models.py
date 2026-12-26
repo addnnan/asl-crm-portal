@@ -1,5 +1,6 @@
 import uuid
 from django.core.exceptions import ValidationError
+from django.conf import settings
 from django.db import models
 
 
@@ -27,10 +28,25 @@ class ScopedRecord(Record):
 
 
 class Consultant(ScopedRecord):
+    class Role(models.TextChoices):
+        ADMIN = "Admin", "Admin"
+        SALES_MANAGER = "Sales Manager", "Sales Manager"
+        SALES_EXECUTIVE = "Sales Executive", "Sales Executive"
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="consultant_profile",
+    )
+    role = models.CharField(max_length=30, choices=Role.choices, default=Role.SALES_EXECUTIVE)
     name = models.CharField(max_length=200)
     email = models.EmailField()
+    phone = models.CharField(max_length=40, blank=True)
     department = models.CharField(max_length=100, blank=True)
     active = models.BooleanField(default=True)
+    monthly_target = models.DecimalField(max_digits=14, decimal_places=2, default=0)
 
 
 class LeadSource(ScopedRecord):
@@ -67,6 +83,7 @@ class Customer(ScopedRecord):
 
 
 class Lead(ScopedRecord):
+    lead_number = models.PositiveIntegerField()
     name = models.CharField(max_length=200)
     phone = models.CharField(max_length=40, blank=True)
     whatsapp = models.CharField(max_length=40, blank=True)
@@ -84,24 +101,33 @@ class Lead(ScopedRecord):
     stage = models.ForeignKey(PipelineStage, on_delete=models.PROTECT)
     customer = models.ForeignKey(Customer, null=True, blank=True, on_delete=models.PROTECT, related_name="leads")
     assigned_to = models.ForeignKey(Consultant, null=True, blank=True, on_delete=models.PROTECT)
+    campaign = models.ForeignKey("crm.Campaign", null=True, blank=True, on_delete=models.SET_NULL, related_name="leads")
+    package = models.ForeignKey("crm.TourPackage", null=True, blank=True, on_delete=models.SET_NULL, related_name="leads")
     priority = models.CharField(max_length=20, default="medium")
     lead_score = models.PositiveSmallIntegerField(default=0)
     follow_up_date = models.DateTimeField(null=True, blank=True)
+    last_contacted_at = models.DateTimeField(null=True, blank=True)
     lost_reason = models.TextField(blank=True)
     external_id = models.CharField(max_length=200, null=True, blank=True)
     source_metadata = models.JSONField(default=dict, blank=True)
+    is_archived = models.BooleanField(default=False)
 
     class Meta:
         indexes = [models.Index(fields=["organization", "stage"]), models.Index(fields=["organization", "created_at"])]
-        constraints = [models.UniqueConstraint(fields=["organization", "source", "external_id"], name="unique_external_lead")]
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "source", "external_id"], name="unique_external_lead"),
+            models.UniqueConstraint(fields=["organization", "lead_number"], name="unique_lead_number_per_org"),
+        ]
 
     def clean(self):
         super().clean()
         errors = {}
-        for field in ("source", "stage", "customer", "assigned_to"):
+        for field in ("source", "stage", "customer", "assigned_to", "campaign", "package"):
             obj = getattr(self, field, None)
             if obj and obj.organization_id != self.organization_id:
                 errors[field] = "Record must belong to the same organization."
+        if self.campaign_id and self.source_id and self.campaign.source_id != self.source_id:
+            errors["campaign"] = "Campaign must use the lead's source."
         if self.travel_start_date and self.travel_end_date and self.travel_end_date < self.travel_start_date:
             errors["travel_end_date"] = "End date must follow start date."
         if self.lead_score > 100:

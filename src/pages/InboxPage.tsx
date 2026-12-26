@@ -484,8 +484,15 @@ export default function InboxPage() {
                 <Select
                   value={activeLead.status}
                   onValueChange={(v) => {
-                    updateLead(activeLead.id, { status: v as LeadStatus });
-                    toast({ title: "Lead status updated" });
+                    void updateLead(activeLead.id, { status: v as LeadStatus })
+                      .then(() => toast({ title: "Lead status updated" }))
+                      .catch((error: unknown) =>
+                        toast({
+                          title: "Lead status update failed",
+                          description: error instanceof Error ? error.message : "The stage was not changed.",
+                          variant: "destructive",
+                        }),
+                      );
                   }}
                 >
                   <SelectTrigger className="bg-background/60 h-9 text-xs">

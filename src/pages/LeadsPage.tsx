@@ -18,11 +18,8 @@ import {
 } from "lucide-react";
 import { useCrm } from "@/context/CrmContext";
 import { useAuth } from "@/context/AuthContext";
-import { useSimulatedLoading } from "@/hooks/useSimulatedLoading";
-import { Lead, LeadSource, LeadStatus } from "@/types/crm";
+import { Lead, LeadStatus } from "@/types/crm";
 import {
-  LEAD_SOURCES,
-  PIPELINE_STAGES,
   TRIP_TYPES,
   exportLeadsToCsv,
   formatCurrency,
@@ -58,8 +55,6 @@ import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { TableSkeleton } from "@/components/common/Skeletons";
 import { EmptyState } from "@/components/common/EmptyState";
 import { LeadFormModal } from "@/components/leads/LeadFormModal";
-import { QuotationFormModal } from "@/components/quotations/QuotationFormModal";
-import { ConvertToBookingModal } from "@/components/leads/ConvertToBookingModal";
 import { useToast } from "@/hooks/use-toast";
 
 type SortKey =
@@ -76,7 +71,10 @@ type SortKey =
 export default function LeadsPage() {
   const {
     leads,
-    teamMembers,
+    leadOptions,
+    leadLoading,
+    leadError,
+    refreshLeads,
     settings,
     getMemberById,
     getMemberName,
@@ -86,7 +84,6 @@ export default function LeadsPage() {
   } = useCrm();
   const { hasPermission } = useAuth();
   const { toast } = useToast();
-  const isLoading = useSimulatedLoading(320);
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -109,8 +106,6 @@ export default function LeadsPage() {
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingLead, setEditingLead] = useState<Lead | null>(null);
-  const [quoteLead, setQuoteLead] = useState<Lead | null>(null);
-  const [bookingLead, setBookingLead] = useState<Lead | null>(null);
   const [confirmDeleteIds, setConfirmDeleteIds] = useState<string[] | null>(null);
 
   const uniqueDestinations = useMemo(
@@ -260,9 +255,18 @@ export default function LeadsPage() {
     Boolean(dateFrom) ||
     Boolean(dateTo);
 
-  const handleBulkStatusApply = () => {
+  const handleBulkStatusApply = async () => {
     if (!bulkStatus || selectedIds.length === 0) return;
-    bulkUpdateLeadStatus(selectedIds, bulkStatus as LeadStatus);
+    try {
+      await bulkUpdateLeadStatus(selectedIds, bulkStatus as LeadStatus);
+    } catch (error) {
+      toast({
+        title: "Bulk status update failed",
+        description: error instanceof Error ? error.message : "The selected leads were not updated.",
+        variant: "destructive",
+      });
+      return;
+    }
     toast({
       title: "Bulk status updated",
       description: `Updated ${selectedIds.length} enquiry record(s).`,
@@ -271,16 +275,44 @@ export default function LeadsPage() {
     setSelectedIds([]);
   };
 
-  const handleBulkAssignApply = () => {
+  const handleBulkAssignApply = async () => {
     if (!bulkAssignee || selectedIds.length === 0) return;
     const targetId = bulkAssignee === "unassigned" ? null : bulkAssignee;
-    bulkAssignLeads(selectedIds, targetId);
+    try {
+      await bulkAssignLeads(selectedIds, targetId);
+    } catch (error) {
+      toast({
+        title: "Lead assignment failed",
+        description: error instanceof Error ? error.message : "The selected leads were not assigned.",
+        variant: "destructive",
+      });
+      return;
+    }
     toast({
       title: "Enquiries reassigned",
       description: `Assigned ${selectedIds.length} enquiry record(s) to ${getMemberName(targetId)}.`,
     });
     setBulkAssignee("");
     setSelectedIds([]);
+  };
+
+  const handleDeleteConfirm = async () => {
+    if (!confirmDeleteIds) return;
+    try {
+      await deleteLeads(confirmDeleteIds);
+      setSelectedIds((prev) => prev.filter((id) => !confirmDeleteIds.includes(id)));
+      toast({
+        title: "Enquiry archived",
+        description: `${confirmDeleteIds.length} record(s) archived.`,
+      });
+      setConfirmDeleteIds(null);
+    } catch (error) {
+      toast({
+        title: "Lead archive failed",
+        description: error instanceof Error ? error.message : "The lead records were not archived.",
+        variant: "destructive",
+      });
+    }
   };
 
   const handleExportCsv = () => {
@@ -326,6 +358,14 @@ export default function LeadsPage() {
             Add Enquiry
           </Button>
         </div>
+        {leadError && (
+          <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+            <span>{leadError}</span>
+            <Button variant="outline" size="sm" onClick={() => void refreshLeads().catch(() => undefined)}>
+              Retry
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* Bulk Action Bar */}
@@ -351,7 +391,7 @@ export default function LeadsPage() {
                   <SelectValue placeholder="Change status..." />
                 </SelectTrigger>
                 <SelectContent>
-                  {PIPELINE_STAGES.map((stage) => (
+                  {leadOptions.stages.map((stage) => (
                     <SelectItem key={stage.key} value={stage.key}>
                       {stage.label}
                     </SelectItem>
@@ -363,26 +403,24 @@ export default function LeadsPage() {
               </Button>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            {hasPermission("assign_leads") && <div className="flex items-center gap-1.5">
               <Select value={bulkAssignee} onValueChange={setBulkAssignee}>
                 <SelectTrigger className="h-8 w-[170px] bg-background/80 text-xs">
                   <SelectValue placeholder="Assign consultant..." />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="unassigned">Unassigned</SelectItem>
-                  {teamMembers
-                    .filter((m) => m.active)
-                    .map((m) => (
-                      <SelectItem key={m.id} value={m.id}>
-                        {m.name}
-                      </SelectItem>
-                    ))}
+                  {leadOptions.assignees.map((member) => (
+                    <SelectItem key={member.id} value={member.id}>
+                      {member.name}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
               <Button size="sm" variant="secondary" className="h-8 text-xs" onClick={handleBulkAssignApply} disabled={!bulkAssignee}>
                 Assign
               </Button>
-            </div>
+            </div>}
 
             {hasPermission("bulk_delete_leads") && (
               <Button
@@ -451,7 +489,7 @@ export default function LeadsPage() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Statuses</SelectItem>
-                  {PIPELINE_STAGES.map((s) => (
+                  {leadOptions.stages.map((s) => (
                     <SelectItem key={s.key} value={s.key}>
                       {s.label}
                     </SelectItem>
@@ -495,9 +533,9 @@ export default function LeadsPage() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Sources</SelectItem>
-                  {LEAD_SOURCES.map((src: LeadSource) => (
-                    <SelectItem key={src} value={src}>
-                      {src}
+                  {leadOptions.sources.map((source) => (
+                    <SelectItem key={source.id} value={source.label}>
+                      {source.label}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -535,9 +573,9 @@ export default function LeadsPage() {
                 <SelectContent>
                   <SelectItem value="all">All Consultants</SelectItem>
                   <SelectItem value="unassigned">Unassigned</SelectItem>
-                  {teamMembers.map((m) => (
-                    <SelectItem key={m.id} value={m.id}>
-                      {m.name}
+                  {leadOptions.assignees.map((member) => (
+                    <SelectItem key={member.id} value={member.id}>
+                      {member.name}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -560,14 +598,20 @@ export default function LeadsPage() {
 
         {/* Table */}
         <div className="overflow-x-auto">
-          {isLoading ? (
+          {leadLoading ? (
             <TableSkeleton rows={8} />
+          ) : leadError ? (
+            <div className="p-8 text-center text-sm text-muted-foreground" role="alert">
+              Lead data could not be loaded. Use Retry above to try again.
+            </div>
           ) : paginatedLeads.length === 0 ? (
             <div className="p-8">
               <EmptyState
                 icon={Users}
-                title="No travel enquiries match your filters"
-                description="Try clearing or adjusting your destination, trip type, status, or travel dates."
+                title={leads.length ? "No travel enquiries match your filters" : "No travel enquiries yet"}
+                description={leads.length
+                  ? "Try clearing or adjusting your destination, trip type, status, or travel dates."
+                  : "Create a lead here or add one in Django Admin."}
                 action={
                   hasActiveFilters ? (
                     <Button variant="outline" size="sm" onClick={resetFilters}>
@@ -749,30 +793,26 @@ export default function LeadsPage() {
                               <Edit className="w-3.5 h-3.5 mr-2" />
                               Edit Enquiry
                             </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => setQuoteLead(lead)}
-                              className="cursor-pointer"
-                            >
+                            <DropdownMenuItem disabled title="Quotation API is part of the next milestone">
                               <FileText className="w-3.5 h-3.5 mr-2 text-primary" />
-                              Create Quotation
+                              Quotation integration pending
                             </DropdownMenuItem>
                             {lead.status !== "converted" && (
-                              <DropdownMenuItem
-                                onClick={() => setBookingLead(lead)}
-                                className="cursor-pointer text-emerald-400 focus:text-emerald-400"
-                              >
+                              <DropdownMenuItem disabled title="Booking API is part of the next milestone">
                                 <CheckCircle2 className="w-3.5 h-3.5 mr-2" />
-                                Convert to Booking
+                                Booking integration pending
                               </DropdownMenuItem>
                             )}
                             <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              onClick={() => setConfirmDeleteIds([lead.id])}
-                              className="cursor-pointer text-red-400 focus:text-red-400"
-                            >
-                              <Trash2 className="w-3.5 h-3.5 mr-2" />
-                              Delete Enquiry
-                            </DropdownMenuItem>
+                            {hasPermission("bulk_delete_leads") && (
+                              <DropdownMenuItem
+                                onClick={() => setConfirmDeleteIds([lead.id])}
+                                className="cursor-pointer text-red-400 focus:text-red-400"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 mr-2" />
+                                Archive Enquiry
+                              </DropdownMenuItem>
+                            )}
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </td>
@@ -784,7 +824,7 @@ export default function LeadsPage() {
           )}
         </div>
 
-        {!isLoading && filteredLeads.length > 0 && (
+        {!leadLoading && !leadError && filteredLeads.length > 0 && (
           <DataPagination
             currentPage={currentPage}
             totalItems={filteredLeads.length}
@@ -808,22 +848,6 @@ export default function LeadsPage() {
         lead={editingLead}
       />
 
-      <QuotationFormModal
-        open={Boolean(quoteLead)}
-        onOpenChange={(open) => {
-          if (!open) setQuoteLead(null);
-        }}
-        defaultLead={quoteLead}
-      />
-
-      <ConvertToBookingModal
-        open={Boolean(bookingLead)}
-        onOpenChange={(open) => {
-          if (!open) setBookingLead(null);
-        }}
-        lead={bookingLead}
-      />
-
       <ConfirmDialog
         open={Boolean(confirmDeleteIds)}
         onOpenChange={(open) => {
@@ -832,18 +856,9 @@ export default function LeadsPage() {
         title={`Delete ${confirmDeleteIds?.length || 0} travel enquir${
           (confirmDeleteIds?.length || 0) > 1 ? "ies" : "y"
         }?`}
-        description="This removes the selected enquiry record(s), quotations, and linked tasks from LocalStorage."
+        description="This archives the selected enquiry record(s)."
         confirmLabel="Delete Enquiry"
-        onConfirm={() => {
-          if (!confirmDeleteIds) return;
-          deleteLeads(confirmDeleteIds);
-          setSelectedIds((prev) => prev.filter((id) => !confirmDeleteIds.includes(id)));
-          toast({
-            title: "Enquiry deleted",
-            description: `${confirmDeleteIds.length} record(s) removed.`,
-          });
-          setConfirmDeleteIds(null);
-        }}
+        onConfirm={handleDeleteConfirm}
       />
     </div>
   );
