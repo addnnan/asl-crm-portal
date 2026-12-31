@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
+  Archive,
   CheckCircle2,
+  Edit,
   Eye,
   FileText,
   Plus,
@@ -12,6 +14,7 @@ import {
 } from "lucide-react";
 import { useCrm } from "@/context/CrmContext";
 import { useSimulatedLoading } from "@/hooks/useSimulatedLoading";
+import { ApiError, openAuthenticatedPdf } from "@/api/client";
 import { Quotation } from "@/types/crm";
 import { formatCurrency, formatPax } from "@/utils/crmHelpers";
 import { Button } from "@/components/ui/button";
@@ -42,8 +45,14 @@ import { ConvertToBookingModal } from "@/components/leads/ConvertToBookingModal"
 import { useToast } from "@/hooks/use-toast";
 
 export default function QuotationsPage() {
-  const { quotations, itineraries, settings, getMemberName, updateQuotation, deleteQuotation } =
-    useCrm();
+  const {
+    quotations,
+    settings,
+    getMemberName,
+    updateQuotation,
+    deleteQuotation,
+    archiveQuotation,
+  } = useCrm();
   const { toast } = useToast();
   const isLoading = useSimulatedLoading(300);
 
@@ -53,9 +62,31 @@ export default function QuotationsPage() {
   const [pageSize, setPageSize] = useState(10);
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingQuote, setEditingQuote] = useState<Quotation | null>(null);
   const [previewQuote, setPreviewQuote] = useState<Quotation | null>(null);
   const [convertQuote, setConvertQuote] = useState<Quotation | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [archivePrompt, setArchivePrompt] = useState<{
+    id: string;
+    quoteNumber: string;
+    reason: string;
+  } | null>(null);
+
+  const downloadPdf = async (qt: Quotation, version?: number) => {
+    try {
+      const ver = version || qt.currentVersion || 1;
+      await openAuthenticatedPdf(
+        `/quotations/${qt.id}/pdf/?version=${ver}`,
+        `ASL-Quotation-${qt.quoteNumber}-v${ver}.pdf`,
+      );
+    } catch (error) {
+      toast({
+        title: "PDF generation failed",
+        description: error instanceof Error ? error.message : "Could not generate PDF.",
+        variant: "destructive",
+      });
+    }
+  };
 
   const stats = useMemo(() => {
     const sent = quotations.filter((q) => ["Sent", "Revised"].includes(q.status)).length;
@@ -266,30 +297,31 @@ export default function QuotationsPage() {
                           size="icon"
                           className="h-8 w-8 text-muted-foreground hover:text-foreground"
                           onClick={() => setPreviewQuote(qt)}
-                          title="Preview quote & internal costing"
+                          title="Preview quote, revisions & internal costing"
                         >
                           <Eye className="w-3.5 h-3.5" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                          onClick={() => {
+                            setEditingQuote(qt);
+                            setCreateOpen(true);
+                          }}
+                          title="Create new quotation revision"
+                        >
+                          <Edit className="w-3.5 h-3.5" />
                         </Button>
                         <Button
                           variant="outline"
                           size="sm"
                           className="h-8 text-xs bg-background/60 border-border/60"
-                          onClick={async () => {
-                            const { exportQuotationPdf } = await import("@/utils/pdfExport");
-                            exportQuotationPdf({
-                              quotation: qt,
-                              currency: settings.currency,
-                              company: settings.company,
-                              terms: settings.documentTemplates?.quotationTerms,
-                              itinerary: qt.itineraryId
-                                ? itineraries.find((i) => i.id === qt.itineraryId)
-                                : null,
-                            });
-                          }}
-                          title="Generate ASL customer PDF (internal cost hidden)"
+                          onClick={() => void downloadPdf(qt)}
+                          title="Download ASL customer PDF from frozen snapshot (internal cost hidden)"
                         >
                           <Printer className="w-3.5 h-3.5 mr-1" />
-                          PDF
+                          PDF v{qt.currentVersion || 1}
                         </Button>
                         {qt.status !== "Accepted" && (
                           <Button
@@ -301,6 +333,22 @@ export default function QuotationsPage() {
                             Convert to Booking
                           </Button>
                         )}
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-muted-foreground hover:text-amber-500"
+                          onClick={() =>
+                            setArchivePrompt({
+                              id: qt.id,
+                              quoteNumber: qt.quoteNumber,
+                              reason:
+                                "Archiving hides this quotation from the active list while preserving linked bookings, invoices, and frozen snapshots.",
+                            })
+                          }
+                          title="Archive quotation"
+                        >
+                          <Archive className="w-3.5 h-3.5" />
+                        </Button>
                         <Button
                           variant="ghost"
                           size="icon"
@@ -334,8 +382,15 @@ export default function QuotationsPage() {
         )}
       </div>
 
-      {/* Create Quotation Modal */}
-      <QuotationFormModal open={createOpen} onOpenChange={setCreateOpen} />
+      {/* Create / Revise Quotation Modal */}
+      <QuotationFormModal
+        open={createOpen}
+        onOpenChange={(val) => {
+          setCreateOpen(val);
+          if (!val) setEditingQuote(null);
+        }}
+        editingQuotation={editingQuote}
+      />
 
       {/* Quote Preview Modal */}
       <Dialog
@@ -415,32 +470,46 @@ export default function QuotationsPage() {
                     </div>
                   </div>
                 )}
+                {previewQuote.revisions && previewQuote.revisions.length > 0 && (
+                  <div className="space-y-1.5 text-xs border border-border/50 rounded-xl p-3.5">
+                    <p className="font-semibold text-foreground">
+                      Frozen Quotation Versions ({previewQuote.revisions.length})
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Each issued version stores an immutable snapshot of the itinerary & customer pricing.
+                    </p>
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {previewQuote.revisions.map((rev) => (
+                        <Button
+                          key={rev.id}
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-[11px] font-mono"
+                          onClick={() => void downloadPdf(previewQuote, rev.version)}
+                        >
+                          <Printer className="w-3 h-3 mr-1" />
+                          v{rev.version} ({rev.statusAtSnapshot})
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <DialogFooter className="gap-2">
                 <Button
                   variant="outline"
-                  onClick={async () => {
-                    const { exportQuotationPdf } = await import("@/utils/pdfExport");
-                    exportQuotationPdf({
-                      quotation: previewQuote,
-                      currency: settings.currency,
-                      company: settings.company,
-                      terms: settings.documentTemplates?.quotationTerms,
-                      itinerary: previewQuote.itineraryId
-                        ? itineraries.find((i) => i.id === previewQuote.itineraryId)
-                        : null,
-                    });
-                  }}
+                  onClick={() => void downloadPdf(previewQuote)}
                 >
                   <Printer className="w-4 h-4 mr-1.5" />
-                  ASL Customer PDF
+                  ASL Customer PDF (v{previewQuote.currentVersion || 1})
                 </Button>
                 {previewQuote.status === "Draft" && (
                   <Button
                     variant="outline"
-                    onClick={() => {
-                      updateQuotation(previewQuote.id, { status: "Sent" });
+                    onClick={async () => {
+                      await updateQuotation(previewQuote.id, { status: "Sent" });
                       toast({ title: `${previewQuote.quoteNumber} marked as Sent` });
                       setPreviewQuote(null);
                     }}
@@ -480,14 +549,61 @@ export default function QuotationsPage() {
           if (!open) setConfirmDeleteId(null);
         }}
         title="Delete quotation?"
-        description="This removes the quotation record from LocalStorage."
+        description="Unreferenced draft/sent quotations are permanently removed. Quotations linked to bookings or invoices are protected."
         confirmLabel="Delete Quotation"
-        onConfirm={() => {
+        onConfirm={async () => {
           if (confirmDeleteId) {
-            deleteQuotation(confirmDeleteId);
-            toast({ title: "Quotation deleted" });
+            const target = quotations.find((q) => q.id === confirmDeleteId);
+            try {
+              await deleteQuotation(confirmDeleteId);
+              toast({ title: "Quotation deleted" });
+            } catch (error) {
+              const message =
+                error instanceof Error ? error.message : "Could not delete quotation.";
+              toast({
+                title:
+                  error instanceof ApiError && error.status === 409
+                    ? "Deletion blocked by business rules"
+                    : "Delete failed",
+                description: message,
+                variant: "destructive",
+              });
+              if (error instanceof ApiError && error.status === 409) {
+                setArchivePrompt({
+                  id: confirmDeleteId,
+                  quoteNumber: target?.quoteNumber || "this quotation",
+                  reason: `${message} Would you like to archive it instead to preserve historical records?`,
+                });
+              }
+            }
           }
           setConfirmDeleteId(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(archivePrompt)}
+        onOpenChange={(open) => {
+          if (!open) setArchivePrompt(null);
+        }}
+        title={archivePrompt ? `Archive ${archivePrompt.quoteNumber}?` : "Archive quotation?"}
+        description={archivePrompt?.reason || ""}
+        confirmLabel="Archive Quotation"
+        destructive={false}
+        onConfirm={async () => {
+          if (archivePrompt) {
+            try {
+              await archiveQuotation(archivePrompt.id);
+              toast({ title: "Quotation archived" });
+            } catch (error) {
+              toast({
+                title: "Archive failed",
+                description: error instanceof Error ? error.message : "Could not archive quotation.",
+                variant: "destructive",
+              });
+            }
+          }
+          setArchivePrompt(null);
         }}
       />
     </div>

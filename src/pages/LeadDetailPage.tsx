@@ -61,6 +61,8 @@ import {
 import { LeadProfileSkeleton } from "@/components/common/Skeletons";
 import { DatePicker } from "@/components/common/DatePickers";
 import { LeadFormModal } from "@/components/leads/LeadFormModal";
+import { QuotationFormModal } from "@/components/quotations/QuotationFormModal";
+import { ConvertToBookingModal } from "@/components/leads/ConvertToBookingModal";
 import { useToast } from "@/hooks/use-toast";
 
 export default function LeadDetailPage() {
@@ -80,11 +82,15 @@ export default function LeadDetailPage() {
     addLeadNote,
     addLeadInteraction,
     markLeadLost,
+    convertLeadToCustomer,
   } = useCrm();
 
   const lead = getLeadById(id || null);
 
   const [editOpen, setEditOpen] = useState(false);
+  const [quoteModalOpen, setQuoteModalOpen] = useState(false);
+  const [bookingModalOpen, setBookingModalOpen] = useState(false);
+  const [convertingCustomer, setConvertingCustomer] = useState(false);
   const [noteText, setNoteText] = useState("");
   const [interactionType, setInteractionType] = useState<
     Extract<ActivityType, "call" | "email" | "whatsapp" | "meeting">
@@ -210,11 +216,48 @@ export default function LeadDetailPage() {
         </Link>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <Button variant="outline" size="sm" disabled title="Inbox integration is part of a later milestone" className="bg-card border-border/60">
-            <MessageCircle className="w-4 h-4 mr-1.5 text-emerald-400" />
-            WhatsApp / Inbox
-          </Button>
-          <Button variant="outline" size="sm" disabled title="Quotation API is part of a later milestone" className="bg-card border-border/60">
+          {lead.customerId ? (
+            <Button asChild variant="outline" size="sm" className="bg-card border-emerald-500/30 text-emerald-400">
+              <Link to="/customers">
+                <UserCheck className="w-4 h-4 mr-1.5" />
+                Customer Linked
+              </Link>
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={convertingCustomer}
+              onClick={async () => {
+                setConvertingCustomer(true);
+                try {
+                  const res = await convertLeadToCustomer(lead.id);
+                  toast({
+                    title: res.created ? "Converted to Customer" : "Matched Existing Customer",
+                    description: `${res.customer.customerCode || res.customer.name} linked without duplication.`,
+                  });
+                } catch (err) {
+                  toast({
+                    title: "Customer conversion failed",
+                    description: err instanceof Error ? err.message : "Could not convert lead.",
+                    variant: "destructive",
+                  });
+                } finally {
+                  setConvertingCustomer(false);
+                }
+              }}
+              className="bg-card border-border/60"
+            >
+              <UserCheck className="w-4 h-4 mr-1.5 text-primary" />
+              {convertingCustomer ? "Linking..." : "Convert to Customer"}
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setQuoteModalOpen(true)}
+            className="bg-card border-border/60"
+          >
             <FileText className="w-4 h-4 mr-1.5 text-primary" />
             Create Quote
           </Button>
@@ -225,8 +268,7 @@ export default function LeadDetailPage() {
           {lead.status !== "converted" && (
             <Button
               size="sm"
-              disabled
-              title="Booking API is part of a later milestone"
+              onClick={() => setBookingModalOpen(true)}
               className="bg-emerald-600 hover:bg-emerald-500 text-white"
             >
               <CheckCircle2 className="w-4 h-4 mr-1.5" />
@@ -718,6 +760,8 @@ export default function LeadDetailPage() {
       </div>
 
       <LeadFormModal open={editOpen} onOpenChange={setEditOpen} lead={lead} />
+      <QuotationFormModal open={quoteModalOpen} onOpenChange={setQuoteModalOpen} defaultLead={lead} />
+      <ConvertToBookingModal open={bookingModalOpen} onOpenChange={setBookingModalOpen} lead={lead} />
 
       <Dialog open={lostDialogOpen} onOpenChange={setLostDialogOpen}>
         <DialogContent className="bg-card border-border/60 sm:max-w-[420px]">

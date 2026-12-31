@@ -87,7 +87,7 @@ export default function AuditLogPage() {
         <div>
           <h1 className="text-3xl font-bold text-foreground tracking-tight">System Audit Trail</h1>
           <p className="text-muted-foreground mt-1 text-sm">
-            LocalStorage change history for enquiries, customers, quotations, bookings, vouchers, invoices & payments.
+            Database change history for enquiries, customers, itineraries, quotations, bookings, vouchers, invoices & payments.
           </p>
         </div>
 

@@ -113,39 +113,47 @@ export function TaskFormModal({ open, onOpenChange, task }: TaskFormModalProps) 
     }
   }, [open, task]);
 
-  const onSubmit = (values: TaskFormValues) => {
+  const onSubmit = async (values: TaskFormValues) => {
     const dueDate = new Date(`${values.dueDatePart}T${values.dueTimePart}:00`).toISOString();
     const leadId = values.leadId === "none" ? null : values.leadId;
 
-    if (task) {
-      updateTask(task.id, {
-        title: values.title,
-        description: values.description || "",
-        leadId,
-        assignedToId: values.assignedToId,
-        type: values.type as TaskType,
-        priority: values.priority as TaskPriority,
-        dueDate,
-        reminderEnabled: values.reminderEnabled,
-        reminderMinutesBefore: values.reminderMinutesBefore,
-      });
-      toast({ title: "Task updated" });
-    } else {
-      addTask({
-        title: values.title,
-        description: values.description || "",
-        leadId,
-        assignedToId: values.assignedToId,
-        type: values.type as TaskType,
-        priority: values.priority as TaskPriority,
-        dueDate,
-        reminderEnabled: values.reminderEnabled,
-        reminderMinutesBefore: values.reminderMinutesBefore,
-      });
-      toast({ title: "Follow-up task created" });
-    }
+    try {
+      if (task) {
+        await updateTask(task.id, {
+          title: values.title,
+          description: values.description || "",
+          leadId,
+          assignedToId: values.assignedToId,
+          type: values.type as TaskType,
+          priority: values.priority as TaskPriority,
+          dueDate,
+          reminderEnabled: values.reminderEnabled,
+          reminderMinutesBefore: values.reminderMinutesBefore,
+        });
+        toast({ title: "Task updated" });
+      } else {
+        await addTask({
+          title: values.title,
+          description: values.description || "",
+          leadId,
+          assignedToId: values.assignedToId,
+          type: values.type as TaskType,
+          priority: values.priority as TaskPriority,
+          dueDate,
+          reminderEnabled: values.reminderEnabled,
+          reminderMinutesBefore: values.reminderMinutesBefore,
+        });
+        toast({ title: "Follow-up task created" });
+      }
 
-    onOpenChange(false);
+      onOpenChange(false);
+    } catch (error) {
+      toast({
+        title: "Task could not be saved",
+        description: error instanceof Error ? error.message : "Failed to save task.",
+        variant: "destructive",
+      });
+    }
   };
 
   return (

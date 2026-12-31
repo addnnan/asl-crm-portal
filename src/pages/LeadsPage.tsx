@@ -55,6 +55,8 @@ import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { TableSkeleton } from "@/components/common/Skeletons";
 import { EmptyState } from "@/components/common/EmptyState";
 import { LeadFormModal } from "@/components/leads/LeadFormModal";
+import { QuotationFormModal } from "@/components/quotations/QuotationFormModal";
+import { ConvertToBookingModal } from "@/components/leads/ConvertToBookingModal";
 import { useToast } from "@/hooks/use-toast";
 
 type SortKey =
@@ -103,9 +105,12 @@ export default function LeadsPage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkStatus, setBulkStatus] = useState<string>("");
   const [bulkAssignee, setBulkAssignee] = useState<string>("");
+  const [isBulkAssigning, setIsBulkAssigning] = useState(false);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingLead, setEditingLead] = useState<Lead | null>(null);
+  const [quoteLead, setQuoteLead] = useState<Lead | null>(null);
+  const [bookingLead, setBookingLead] = useState<Lead | null>(null);
   const [confirmDeleteIds, setConfirmDeleteIds] = useState<string[] | null>(null);
 
   const uniqueDestinations = useMemo(
@@ -276,24 +281,26 @@ export default function LeadsPage() {
   };
 
   const handleBulkAssignApply = async () => {
-    if (!bulkAssignee || selectedIds.length === 0) return;
+    if (!bulkAssignee || selectedIds.length === 0 || isBulkAssigning) return;
     const targetId = bulkAssignee === "unassigned" ? null : bulkAssignee;
+    setIsBulkAssigning(true);
     try {
-      await bulkAssignLeads(selectedIds, targetId);
+      const assignedCount = await bulkAssignLeads(selectedIds, targetId);
+      toast({
+        title: "Enquiries reassigned",
+        description: `Assigned ${assignedCount} enquiry record(s) to ${targetId ? getMemberName(targetId) : "Unassigned"}.`,
+      });
+      setBulkAssignee("");
+      setSelectedIds([]);
     } catch (error) {
       toast({
         title: "Lead assignment failed",
         description: error instanceof Error ? error.message : "The selected leads were not assigned.",
         variant: "destructive",
       });
-      return;
+    } finally {
+      setIsBulkAssigning(false);
     }
-    toast({
-      title: "Enquiries reassigned",
-      description: `Assigned ${selectedIds.length} enquiry record(s) to ${getMemberName(targetId)}.`,
-    });
-    setBulkAssignee("");
-    setSelectedIds([]);
   };
 
   const handleDeleteConfirm = async () => {
@@ -370,69 +377,77 @@ export default function LeadsPage() {
 
       {/* Bulk Action Bar */}
       {selectedIds.length > 0 && (
-        <div className="bg-primary/10 border border-primary/30 rounded-xl p-3.5 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-            <span className="px-2 py-0.5 rounded bg-primary text-primary-foreground font-mono text-xs font-bold">
-              {selectedIds.length}
-            </span>
-            <span>enquir{selectedIds.length > 1 ? "ies" : "y"} selected</span>
-            <button
-              onClick={() => setSelectedIds([])}
-              className="text-xs text-muted-foreground hover:text-foreground underline ml-2"
-            >
-              Clear selection
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5">
-              <Select value={bulkStatus} onValueChange={setBulkStatus}>
-                <SelectTrigger className="h-8 w-[160px] bg-background/80 text-xs">
-                  <SelectValue placeholder="Change status..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {leadOptions.stages.map((stage) => (
-                    <SelectItem key={stage.key} value={stage.key}>
-                      {stage.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Button size="sm" variant="secondary" className="h-8 text-xs" onClick={handleBulkStatusApply} disabled={!bulkStatus}>
-                Apply
-              </Button>
+        <div className="sticky top-2 z-20 rounded-xl bg-card shadow-lg shadow-black/10">
+          <div className="bg-primary/10 border border-primary/30 rounded-xl p-3.5 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+              <span className="px-2 py-0.5 rounded bg-primary text-primary-foreground font-mono text-xs font-bold">
+                {selectedIds.length}
+              </span>
+              <span>enquir{selectedIds.length > 1 ? "ies" : "y"} selected</span>
+              <button
+                onClick={() => setSelectedIds([])}
+                className="text-xs text-muted-foreground hover:text-foreground underline ml-2"
+              >
+                Clear selection
+              </button>
             </div>
 
-            {hasPermission("assign_leads") && <div className="flex items-center gap-1.5">
-              <Select value={bulkAssignee} onValueChange={setBulkAssignee}>
-                <SelectTrigger className="h-8 w-[170px] bg-background/80 text-xs">
-                  <SelectValue placeholder="Assign consultant..." />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="unassigned">Unassigned</SelectItem>
-                  {leadOptions.assignees.map((member) => (
-                    <SelectItem key={member.id} value={member.id}>
-                      {member.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Button size="sm" variant="secondary" className="h-8 text-xs" onClick={handleBulkAssignApply} disabled={!bulkAssignee}>
-                Assign
-              </Button>
-            </div>}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <Select value={bulkStatus} onValueChange={setBulkStatus}>
+                  <SelectTrigger className="h-8 w-[160px] bg-background/80 text-xs">
+                    <SelectValue placeholder="Change status..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {leadOptions.stages.map((stage) => (
+                      <SelectItem key={stage.key} value={stage.key}>
+                        {stage.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button size="sm" variant="secondary" className="h-8 text-xs" onClick={handleBulkStatusApply} disabled={!bulkStatus}>
+                  Apply
+                </Button>
+              </div>
 
-            {hasPermission("bulk_delete_leads") && (
-              <Button
-                size="sm"
-                variant="destructive"
-                className="h-8 text-xs"
-                onClick={() => setConfirmDeleteIds(selectedIds)}
-              >
-                <Trash2 className="w-3.5 h-3.5 mr-1.5" />
-                Delete
-              </Button>
-            )}
+              {hasPermission("assign_leads") && <div className="flex items-center gap-1.5">
+                <Select value={bulkAssignee} onValueChange={setBulkAssignee} disabled={isBulkAssigning}>
+                  <SelectTrigger className="h-8 w-[170px] bg-background/80 text-xs">
+                    <SelectValue placeholder="Assign consultant..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="unassigned">Unassigned</SelectItem>
+                    {leadOptions.assignees.map((member) => (
+                      <SelectItem key={member.id} value={member.id}>
+                        {member.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-8 text-xs"
+                  onClick={handleBulkAssignApply}
+                  disabled={!bulkAssignee || isBulkAssigning}
+                >
+                  {isBulkAssigning ? "Assigning..." : "Assign"}
+                </Button>
+              </div>}
+
+              {hasPermission("bulk_delete_leads") && (
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  className="h-8 text-xs"
+                  onClick={() => setConfirmDeleteIds(selectedIds)}
+                >
+                  <Trash2 className="w-3.5 h-3.5 mr-1.5" />
+                  Delete
+                </Button>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -658,7 +673,11 @@ export default function LeadsPage() {
                       Status {renderSortIcon("status")}
                     </button>
                   </th>
-                  <th className="px-4 py-3.5 font-medium">Trip & Hotel</th>
+                  <th className="px-4 py-3.5 font-medium">
+                    <button onClick={() => toggleSort("assignedTo")} className="inline-flex items-center hover:text-foreground">
+                      Consultant {renderSortIcon("assignedTo")}
+                    </button>
+                  </th>
                   <th className="px-4 py-3.5 font-medium">
                     <button onClick={() => toggleSort("budget")} className="inline-flex items-center hover:text-foreground">
                       Budget {renderSortIcon("budget")}
@@ -670,11 +689,7 @@ export default function LeadsPage() {
                       Priority {renderSortIcon("priority")}
                     </button>
                   </th>
-                  <th className="px-4 py-3.5 font-medium">
-                    <button onClick={() => toggleSort("assignedTo")} className="inline-flex items-center hover:text-foreground">
-                      Consultant {renderSortIcon("assignedTo")}
-                    </button>
-                  </th>
+                  <th className="px-4 py-3.5 font-medium">Trip & Hotel</th>
                   <th className="px-4 py-3.5 font-medium">Follow-up</th>
                 </tr>
               </thead>
@@ -725,14 +740,20 @@ export default function LeadsPage() {
                               <Edit className="w-3.5 h-3.5 mr-2" />
                               Edit Enquiry
                             </DropdownMenuItem>
-                            <DropdownMenuItem disabled title="Quotation API is part of the next milestone">
+                            <DropdownMenuItem
+                              onClick={() => setQuoteLead(lead)}
+                              className="cursor-pointer"
+                            >
                               <FileText className="w-3.5 h-3.5 mr-2 text-primary" />
-                              Quotation integration pending
+                              Create Quotation
                             </DropdownMenuItem>
                             {lead.status !== "converted" && (
-                              <DropdownMenuItem disabled title="Booking API is part of the next milestone">
+                              <DropdownMenuItem
+                                onClick={() => setBookingLead(lead)}
+                                className="cursor-pointer text-emerald-400 focus:text-emerald-400"
+                              >
                                 <CheckCircle2 className="w-3.5 h-3.5 mr-2" />
-                                Booking integration pending
+                                Convert to Booking
                               </DropdownMenuItem>
                             )}
                             <DropdownMenuSeparator />
@@ -785,21 +806,6 @@ export default function LeadsPage() {
                         <LeadStatusBadge status={lead.status} />
                       </td>
                       <td className="px-4 py-3.5">
-                        <div className="flex items-center gap-1.5">
-                          <TripTypeBadge tripType={lead.tripType} />
-                        </div>
-                        <p className="text-xs text-muted-foreground mt-0.5">{lead.hotelPreference}</p>
-                      </td>
-                      <td className="px-4 py-3.5 font-mono text-xs font-semibold text-emerald-400">
-                        {formatCurrency(lead.budget, settings.currency)}
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <SourceBadge source={lead.source} />
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <PriorityBadge priority={lead.priority} />
-                      </td>
-                      <td className="px-4 py-3.5">
                         {assignee ? (
                           <div className="flex items-center gap-2">
                             <span
@@ -812,6 +818,21 @@ export default function LeadsPage() {
                         ) : (
                           <span className="text-xs text-muted-foreground italic">Unassigned</span>
                         )}
+                      </td>
+                      <td className="px-4 py-3.5 font-mono text-xs font-semibold text-emerald-400">
+                        {formatCurrency(lead.budget, settings.currency)}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <SourceBadge source={lead.source} />
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <PriorityBadge priority={lead.priority} />
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div className="flex items-center gap-1.5">
+                          <TripTypeBadge tripType={lead.tripType} />
+                        </div>
+                        <p className="text-xs text-muted-foreground mt-0.5">{lead.hotelPreference}</p>
                       </td>
                       <td className="px-4 py-3.5 font-mono text-xs text-muted-foreground">
                         {lead.followUpDate || "—"}
@@ -846,6 +867,22 @@ export default function LeadsPage() {
           if (!val) setEditingLead(null);
         }}
         lead={editingLead}
+      />
+
+      <QuotationFormModal
+        open={Boolean(quoteLead)}
+        onOpenChange={(val) => {
+          if (!val) setQuoteLead(null);
+        }}
+        defaultLead={quoteLead}
+      />
+
+      <ConvertToBookingModal
+        open={Boolean(bookingLead)}
+        onOpenChange={(val) => {
+          if (!val) setBookingLead(null);
+        }}
+        lead={bookingLead}
       />
 
       <ConfirmDialog

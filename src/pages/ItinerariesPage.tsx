@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import {
+  Archive,
   BedDouble,
   Calendar,
   Car,
@@ -16,6 +17,7 @@ import {
 } from "lucide-react";
 import { useCrm } from "@/context/CrmContext";
 import { useSimulatedLoading } from "@/hooks/useSimulatedLoading";
+import { ApiError } from "@/api/client";
 import { HotelPreference, Itinerary, ItineraryDay, TripType } from "@/types/crm";
 import {
   DEPARTURE_CITIES,
@@ -49,12 +51,22 @@ import { TripTypeBadge } from "@/components/common/StatusBadge";
 import { StatCardsSkeleton } from "@/components/common/Skeletons";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
+import { EntityCombobox } from "@/components/common/EntityCombobox";
 import { QuotationFormModal } from "@/components/quotations/QuotationFormModal";
 import { useToast } from "@/hooks/use-toast";
 
 export default function ItinerariesPage() {
-  const { itineraries, leads, addItinerary, updateItinerary, deleteItinerary, getLeadById } =
-    useCrm();
+  const {
+    itineraries,
+    leads,
+    hotels,
+    settings,
+    addItinerary,
+    updateItinerary,
+    deleteItinerary,
+    archiveItinerary,
+    getLeadById,
+  } = useCrm();
   const { toast } = useToast();
   const isLoading = useSimulatedLoading(280);
 
@@ -66,6 +78,11 @@ export default function ItinerariesPage() {
   const [editingItin, setEditingItin] = useState<Itinerary | null>(null);
   const [isGeneratingAi, setIsGeneratingAi] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [archivePrompt, setArchivePrompt] = useState<{
+    id: string;
+    title: string;
+    reason: string;
+  } | null>(null);
   const [quoteFromItinLeadId, setQuoteFromItinLeadId] = useState<string | null>(null);
   const [quoteModalOpen, setQuoteModalOpen] = useState(false);
 
@@ -184,10 +201,38 @@ export default function ItinerariesPage() {
   const updateDayField = (
     idx: number,
     field: keyof ItineraryDay,
-    value: string | string[],
+    value: string | string[] | number | null,
   ) => {
     setFormDays((prev) => prev.map((d, i) => (i === idx ? { ...d, [field]: value } : d)));
   };
+
+  const hotelOptions = useMemo(
+    () =>
+      hotels
+        .filter((h) => h.active)
+        .map((h) => {
+          const minRate = h.roomRates?.length
+            ? Math.min(...h.roomRates.map((r) => Number(r.b2bRate) || 0))
+            : 0;
+          return {
+            value: h.id,
+            label: h.name,
+            badge: minRate > 0 ? `From ${minRate}/${settings.currency}` : h.starCategory,
+            sublabel: `${h.destination} • ${h.starCategory}${h.supplierName ? ` • ${h.supplierName}` : ""}`,
+          };
+        }),
+    [hotels, settings.currency],
+  );
+
+  const builderHotelEstimate = useMemo(
+    () =>
+      formDays.reduce((sum, d) => {
+        const rate = Number(d.b2bRate || 0);
+        const rooms = Math.max(1, Number(d.roomsCount || 1));
+        return sum + rate * rooms;
+      }, 0),
+    [formDays],
+  );
 
   const handleAddDay = () => {
     const nextNum = formDays.length + 1;
@@ -218,7 +263,7 @@ export default function ItinerariesPage() {
     );
   };
 
-  const handleSaveItinerary = (e: React.FormEvent) => {
+  const handleSaveItinerary = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formTitle.trim() || formDays.length === 0) return;
 
@@ -241,18 +286,27 @@ export default function ItinerariesPage() {
       isAiGenerated: wasAiGenerated,
     };
 
-    if (editingItin) {
-      updateItinerary(editingItin.id, payload);
-      toast({ title: `Updated ${editingItin.itineraryNumber}` });
-    } else {
-      const created = addItinerary(payload);
-      setSelectedItinerary(created);
+    try {
+      if (editingItin) {
+        const updated = await updateItinerary(editingItin.id, payload);
+        setSelectedItinerary(updated);
+        toast({ title: `Updated ${editingItin.itineraryNumber} (v${updated.revision || 2})` });
+      } else {
+        const created = await addItinerary(payload);
+        setSelectedItinerary(created);
+        toast({
+          title: `Saved ${created.itineraryNumber}`,
+          description: "Day-wise itinerary persisted in Django database.",
+        });
+      }
+      setBuilderOpen(false);
+    } catch (error) {
       toast({
-        title: `Saved ${created.itineraryNumber}`,
-        description: "Day-wise itinerary persisted in LocalStorage.",
+        title: "Itinerary could not be saved",
+        description: error instanceof Error ? error.message : "Failed to save itinerary.",
+        variant: "destructive",
       });
     }
-    setBuilderOpen(false);
   };
 
   return (
@@ -395,8 +449,25 @@ export default function ItinerariesPage() {
                       <Button
                         variant="ghost"
                         size="icon"
+                        className="h-8 w-8 text-muted-foreground hover:text-amber-500"
+                        onClick={() =>
+                          setArchivePrompt({
+                            id: activeItinerary.id,
+                            title: activeItinerary.title,
+                            reason:
+                              "Archived itineraries are hidden from active planning lists while remaining intact for any linked quotations or bookings.",
+                          })
+                        }
+                        title="Archive itinerary"
+                      >
+                        <Archive className="w-4 h-4" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
                         className="h-8 w-8 text-muted-foreground hover:text-red-500"
                         onClick={() => setConfirmDeleteId(activeItinerary.id)}
+                        title="Delete itinerary"
                       >
                         <Trash2 className="w-4 h-4" />
                       </Button>
@@ -435,9 +506,19 @@ export default function ItinerariesPage() {
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs pt-1">
-                          <div className="flex items-center gap-2 text-muted-foreground bg-card/60 px-3 py-2 rounded-lg border border-border/40">
-                            <BedDouble className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                            <span className="truncate text-foreground">{day.hotelName}</span>
+                          <div className="flex items-center justify-between gap-2 text-muted-foreground bg-card/60 px-3 py-2 rounded-lg border border-border/40">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <BedDouble className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                              <div className="min-w-0">
+                                <p className="truncate text-foreground font-medium">{day.hotelName}</p>
+                                {(day.roomType || day.b2bRate) && (
+                                  <p className="text-[10px] text-muted-foreground truncate">
+                                    {day.roomType}
+                                    {day.b2bRate ? ` • B2B ${Number(day.b2bRate).toLocaleString()}` : ""}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
                           </div>
                           <div className="flex items-center gap-2 text-muted-foreground bg-card/60 px-3 py-2 rounded-lg border border-border/40">
                             <Utensils className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
@@ -634,8 +715,15 @@ export default function ItinerariesPage() {
             </div>
 
             <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <Label>Day-Wise Schedule ({formDays.length} Days)</Label>
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div>
+                  <Label>Day-Wise Schedule ({formDays.length} Days)</Label>
+                  {builderHotelEstimate > 0 && (
+                    <p className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
+                      Estimated Stay Cost (B2B): {settings.currency} {builderHotelEstimate.toLocaleString()}
+                    </p>
+                  )}
+                </div>
                 <Button type="button" variant="outline" size="sm" onClick={handleAddDay} className="h-8 text-xs">
                   <Plus className="w-3.5 h-3.5 mr-1" /> Add Day
                 </Button>
@@ -668,6 +756,130 @@ export default function ItinerariesPage() {
                         placeholder="Day title"
                         className="bg-card h-8 text-xs"
                       />
+                      <Input
+                        value={day.timings || ""}
+                        onChange={(e) => updateDayField(idx, "timings", e.target.value)}
+                        placeholder="Timings (e.g., 09:00 Pickup | 14:00 Check-in)"
+                        className="bg-card h-8 text-xs"
+                      />
+                      <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-card/60 p-2 rounded-lg border border-border/40">
+                        <div className="sm:col-span-5">
+                          <EntityCombobox
+                            value={day.hotelRefId || ""}
+                            onValueChange={(v) => {
+                              if (!v) {
+                                updateDayField(idx, "hotelRefId", null);
+                                return;
+                              }
+                              const matched = hotels.find((h) => h.id === v);
+                              const firstRate = matched?.roomRates?.[0];
+                              setFormDays((prev) =>
+                                prev.map((d, i) =>
+                                  i === idx
+                                    ? {
+                                        ...d,
+                                        hotelRefId: v,
+                                        hotelName: matched?.name || d.hotelName,
+                                        roomType: firstRate?.roomType || d.roomType,
+                                        mealPlan: firstRate?.mealPlan || d.mealPlan,
+                                        b2bRate: firstRate?.b2bRate ?? d.b2bRate ?? null,
+                                        roomsCount: d.roomsCount || 1,
+                                      }
+                                    : d,
+                                ),
+                              );
+                            }}
+                            options={hotelOptions}
+                            placeholder="Pick contracted hotel (optional)..."
+                            searchPlaceholder="Search hotel by name or destination..."
+                            clearLabel="Manual / Custom Hotel Name"
+                            className="h-8 bg-card"
+                          />
+                        </div>
+                        <div className="sm:col-span-4">
+                          {(() => {
+                            const selectedHotel = day.hotelRefId
+                              ? hotels.find((h) => h.id === day.hotelRefId)
+                              : undefined;
+                            if (!selectedHotel || !selectedHotel.roomRates?.length) {
+                              return (
+                                <Input
+                                  value={day.roomType || ""}
+                                  onChange={(e) => updateDayField(idx, "roomType", e.target.value)}
+                                  placeholder="Room type (e.g. Deluxe Room)"
+                                  className="bg-card h-8 text-xs"
+                                />
+                              );
+                            }
+                            const matchedIdx = selectedHotel.roomRates.findIndex(
+                              (r) =>
+                                r.roomType === day.roomType &&
+                                (r.mealPlan === day.mealPlan || !day.mealPlan),
+                            );
+                            return (
+                              <Select
+                                value={matchedIdx >= 0 ? String(matchedIdx) : "0"}
+                                onValueChange={(rateIdxStr) => {
+                                  const rateObj = selectedHotel.roomRates[Number(rateIdxStr)];
+                                  if (!rateObj) return;
+                                  setFormDays((prev) =>
+                                    prev.map((d, i) =>
+                                      i === idx
+                                        ? {
+                                            ...d,
+                                            roomType: rateObj.roomType,
+                                            mealPlan: rateObj.mealPlan,
+                                            b2bRate: rateObj.b2bRate,
+                                          }
+                                        : d,
+                                    ),
+                                  );
+                                }}
+                              >
+                                <SelectTrigger className="bg-card h-8 text-xs">
+                                  <SelectValue placeholder="Choose room & plan" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {selectedHotel.roomRates.map((rt, rIdx) => (
+                                    <SelectItem key={`${rt.roomType}-${rIdx}`} value={String(rIdx)}>
+                                      {rt.roomType} ({rt.mealPlan}) — {rt.b2bRate}
+                                      {rt.seasonName ? ` [${rt.seasonName}]` : ""}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            );
+                          })()}
+                        </div>
+                        <div className="sm:col-span-3 grid grid-cols-2 gap-1.5">
+                          <Input
+                            type="number"
+                            min={1}
+                            value={day.roomsCount || 1}
+                            onChange={(e) =>
+                              updateDayField(idx, "roomsCount", Math.max(1, Number(e.target.value) || 1))
+                            }
+                            title="Rooms"
+                            placeholder="Rooms"
+                            className="bg-card h-8 text-xs font-mono"
+                          />
+                          <Input
+                            type="number"
+                            min={0}
+                            value={day.b2bRate ?? ""}
+                            onChange={(e) =>
+                              updateDayField(
+                                idx,
+                                "b2bRate",
+                                e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0),
+                              )
+                            }
+                            title="Nightly B2B Rate"
+                            placeholder="B2B Rate"
+                            className="bg-card h-8 text-xs font-mono"
+                          />
+                        </div>
+                      </div>
                       <Input
                         value={day.hotelName}
                         onChange={(e) => updateDayField(idx, "hotelName", e.target.value)}
@@ -745,14 +957,61 @@ export default function ItinerariesPage() {
           if (!open) setConfirmDeleteId(null);
         }}
         title="Delete itinerary?"
-        description="This removes the day-wise itinerary from LocalStorage."
+        description="Unreferenced itineraries are permanently removed. Itineraries linked to quotations or bookings are protected."
         confirmLabel="Delete Itinerary"
-        onConfirm={() => {
+        onConfirm={async () => {
           if (confirmDeleteId) {
-            deleteItinerary(confirmDeleteId);
-            toast({ title: "Itinerary deleted" });
+            const target = itineraries.find((it) => it.id === confirmDeleteId);
+            try {
+              await deleteItinerary(confirmDeleteId);
+              toast({ title: "Itinerary deleted" });
+            } catch (error) {
+              const message =
+                error instanceof Error ? error.message : "Could not delete itinerary.";
+              toast({
+                title:
+                  error instanceof ApiError && error.status === 409
+                    ? "Deletion blocked by linked records"
+                    : "Delete failed",
+                description: message,
+                variant: "destructive",
+              });
+              if (error instanceof ApiError && error.status === 409) {
+                setArchivePrompt({
+                  id: confirmDeleteId,
+                  title: target?.title || "this itinerary",
+                  reason: `${message} Would you like to archive it instead so historical quotations and bookings stay intact?`,
+                });
+              }
+            }
           }
           setConfirmDeleteId(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(archivePrompt)}
+        onOpenChange={(open) => {
+          if (!open) setArchivePrompt(null);
+        }}
+        title={archivePrompt ? `Archive "${archivePrompt.title}"?` : "Archive itinerary?"}
+        description={archivePrompt?.reason || ""}
+        confirmLabel="Archive Itinerary"
+        destructive={false}
+        onConfirm={async () => {
+          if (archivePrompt) {
+            try {
+              await archiveItinerary(archivePrompt.id);
+              toast({ title: "Itinerary archived" });
+            } catch (error) {
+              toast({
+                title: "Archive failed",
+                description: error instanceof Error ? error.message : "Could not archive itinerary.",
+                variant: "destructive",
+              });
+            }
+          }
+          setArchivePrompt(null);
         }}
       />
     </div>

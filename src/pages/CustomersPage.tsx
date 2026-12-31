@@ -230,7 +230,7 @@ export default function CustomersPage() {
     setFormOpen(true);
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName.trim() || !formPhone.trim() || !formEmail.includes("@")) {
       toast({
@@ -246,39 +246,47 @@ export default function CustomersPage() {
       .map((s) => s.trim())
       .filter(Boolean);
 
-    if (editingCustomer) {
-      updateCustomer(editingCustomer.id, {
-        name: formName.trim(),
-        phone: formPhone.trim(),
-        whatsapp: formWhatsapp.trim() || formPhone.trim(),
-        email: formEmail.trim(),
-        city: formCity.trim(),
-        passportNumber: formPassport.trim(),
-        preferences: formPreferences.trim(),
-        tags,
-        whatsappConsent: formConsent,
-        notes: formNotes.trim(),
-      });
-      toast({ title: "Customer profile updated" });
-    } else {
-      const created = addCustomer({
-        name: formName.trim(),
-        phone: formPhone.trim(),
-        whatsapp: formWhatsapp.trim() || formPhone.trim(),
-        email: formEmail.trim(),
-        city: formCity.trim(),
-        passportNumber: formPassport.trim(),
-        preferences: formPreferences.trim(),
-        tags,
-        whatsappConsent: formConsent,
-        notes: formNotes.trim(),
-      });
+    try {
+      if (editingCustomer) {
+        await updateCustomer(editingCustomer.id, {
+          name: formName.trim(),
+          phone: formPhone.trim(),
+          whatsapp: formWhatsapp.trim() || formPhone.trim(),
+          email: formEmail.trim(),
+          city: formCity.trim(),
+          passportNumber: formPassport.trim(),
+          preferences: formPreferences.trim(),
+          tags,
+          whatsappConsent: formConsent,
+          notes: formNotes.trim(),
+        });
+        toast({ title: "Customer profile updated" });
+      } else {
+        const created = await addCustomer({
+          name: formName.trim(),
+          phone: formPhone.trim(),
+          whatsapp: formWhatsapp.trim() || formPhone.trim(),
+          email: formEmail.trim(),
+          city: formCity.trim(),
+          passportNumber: formPassport.trim(),
+          preferences: formPreferences.trim(),
+          tags,
+          whatsappConsent: formConsent,
+          notes: formNotes.trim(),
+        });
+        toast({
+          title: `Customer ${created.customerCode} created`,
+          description: `${created.name} added to ASL Customer Database.`,
+        });
+      }
+      setFormOpen(false);
+    } catch (error) {
       toast({
-        title: `Customer ${created.customerCode} created`,
-        description: `${created.name} added to ASL Customer Database.`,
+        title: "Customer could not be saved",
+        description: error instanceof Error ? error.message : "Failed to save customer.",
+        variant: "destructive",
       });
     }
-    setFormOpen(false);
   };
 
   const selectedLinks = selectedCustomer ? customerIndex.get(selectedCustomer.id) : undefined;

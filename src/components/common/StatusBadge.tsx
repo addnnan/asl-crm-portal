@@ -179,6 +179,12 @@ export function RoleBadge({ role }: { role: UserRole }) {
           Sales Executive
         </Badge>
       );
+    case "Operations":
+      return (
+        <Badge variant="outline" className="bg-amber-500/10 text-amber-400 border-amber-500/20">
+          Operations
+        </Badge>
+      );
   }
 }
 

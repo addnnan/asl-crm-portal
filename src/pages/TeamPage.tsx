@@ -62,6 +62,7 @@ export default function TeamPage() {
   const [editingMember, setEditingMember] = useState<User | null>(null);
   const [formName, setFormName] = useState("");
   const [formEmail, setFormEmail] = useState("");
+  const [formPassword, setFormPassword] = useState("");
   const [formPhone, setFormPhone] = useState("");
   const [formDept, setFormDept] = useState("Inside Sales");
   const [formRole, setFormRole] = useState<UserRole>("Sales Executive");
@@ -72,6 +73,7 @@ export default function TeamPage() {
 
   const [assignModalMember, setAssignModalMember] = useState<User | null>(null);
   const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
+  const [isAssigning, setIsAssigning] = useState(false);
 
   const [toggleTarget, setToggleTarget] = useState<User | null>(null);
 
@@ -122,7 +124,8 @@ export default function TeamPage() {
     setEditingMember(null);
     setFormName("");
     setFormEmail("");
-    setFormPhone("+1 (415) 890-0000");
+    setFormPassword("");
+    setFormPhone("+91 98200 00000");
     setFormDept("Inside Sales");
     setFormRole("Sales Executive");
     setFormOfficeId(settings.offices?.[0]?.id || "off-1");
@@ -134,6 +137,7 @@ export default function TeamPage() {
     setEditingMember(member);
     setFormName(member.name);
     setFormEmail(member.email);
+    setFormPassword("");
     setFormPhone(member.phone);
     setFormDept(member.department);
     setFormRole(member.role);
@@ -142,7 +146,7 @@ export default function TeamPage() {
     setMemberModalOpen(true);
   };
 
-  const handleSaveMember = (e: React.FormEvent) => {
+  const handleSaveMember = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName.trim() || !formEmail.includes("@")) {
       toast({
@@ -153,42 +157,70 @@ export default function TeamPage() {
       return;
     }
 
-    if (editingMember) {
-      updateTeamMember(editingMember.id, {
-        name: formName.trim(),
-        email: formEmail.trim(),
-        phone: formPhone.trim(),
-        department: formDept.trim(),
-        role: formRole,
-        officeId: formOfficeId,
-        monthlyTarget: Math.max(1, Number(formTarget) || 15),
+    try {
+      if (editingMember) {
+        await updateTeamMember(editingMember.id, {
+          name: formName.trim(),
+          email: formEmail.trim(),
+          phone: formPhone.trim(),
+          department: formDept.trim(),
+          role: formRole,
+          officeId: formOfficeId,
+          monthlyTarget: Math.max(1, Number(formTarget) || 15),
+        });
+        toast({ title: "Team member updated" });
+      } else {
+        if (formPassword.length < 6) {
+          toast({
+            title: "Password required",
+            description: "Set an initial login password (at least 6 characters).",
+            variant: "destructive",
+          });
+          return;
+        }
+        await addTeamMember({
+          name: formName.trim(),
+          email: formEmail.trim(),
+          password: formPassword,
+          phone: formPhone.trim(),
+          department: formDept.trim(),
+          role: formRole,
+          officeId: formOfficeId,
+          active: true,
+          monthlyTarget: Math.max(1, Number(formTarget) || 15),
+        });
+        toast({ title: "Team member added", description: `${formName.trim()} can now sign in.` });
+      }
+      setMemberModalOpen(false);
+    } catch (error) {
+      toast({
+        title: "Team action failed",
+        description: error instanceof Error ? error.message : "Could not save team member.",
+        variant: "destructive",
       });
-      toast({ title: "Team member updated" });
-    } else {
-      addTeamMember({
-        name: formName.trim(),
-        email: formEmail.trim(),
-        phone: formPhone.trim(),
-        department: formDept.trim(),
-        role: formRole,
-        officeId: formOfficeId,
-        active: true,
-        monthlyTarget: Math.max(1, Number(formTarget) || 15),
-      });
-      toast({ title: "Team member added", description: `${formName.trim()} joined the team.` });
     }
-    setMemberModalOpen(false);
   };
 
-  const handleConfirmAssign = () => {
-    if (!assignModalMember || selectedLeadIds.length === 0) return;
-    bulkAssignLeads(selectedLeadIds, assignModalMember.id);
-    toast({
-      title: "Leads assigned",
-      description: `Assigned ${selectedLeadIds.length} lead(s) to ${assignModalMember.name}.`,
-    });
-    setSelectedLeadIds([]);
-    setAssignModalMember(null);
+  const handleConfirmAssign = async () => {
+    if (!assignModalMember || selectedLeadIds.length === 0 || isAssigning) return;
+    setIsAssigning(true);
+    try {
+      const assignedCount = await bulkAssignLeads(selectedLeadIds, assignModalMember.id);
+      toast({
+        title: "Leads assigned",
+        description: `Assigned ${assignedCount} lead(s) to ${assignModalMember.name}.`,
+      });
+      setSelectedLeadIds([]);
+      setAssignModalMember(null);
+    } catch (error) {
+      toast({
+        title: "Lead assignment failed",
+        description: error instanceof Error ? error.message : "Could not assign leads.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsAssigning(false);
+    }
   };
 
   return (
@@ -283,6 +315,7 @@ export default function TeamPage() {
               <SelectItem value="Admin">Admin</SelectItem>
               <SelectItem value="Sales Manager">Sales Manager</SelectItem>
               <SelectItem value="Sales Executive">Sales Executive</SelectItem>
+              <SelectItem value="Operations">Operations</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -364,12 +397,21 @@ export default function TeamPage() {
                         <Button
                           variant="ghost"
                           size="sm"
-                          disabled={!canAssignLeads || !member.active}
+                          disabled={
+                            !canAssignLeads ||
+                            !member.active ||
+                            (member.role !== "Sales Executive" && member.role !== "Sales Manager")
+                          }
                           onClick={() => {
                             setSelectedLeadIds([]);
                             setAssignModalMember(member);
                           }}
                           className="h-8 text-xs"
+                          title={
+                            member.role !== "Sales Executive" && member.role !== "Sales Manager"
+                              ? "Only active Sales Executives and Sales Managers can be assigned leads"
+                              : undefined
+                          }
                         >
                           <UserPlus className="w-3.5 h-3.5 mr-1.5" />
                           Assign Leads
@@ -420,13 +462,28 @@ export default function TeamPage() {
               <Input
                 id="tm-email"
                 type="email"
+                disabled={Boolean(editingMember)}
                 value={formEmail}
                 onChange={(e) => setFormEmail(e.target.value)}
-                placeholder="jordan@clearsightcrm.com"
+                placeholder="consultant@asltours.local"
                 className="bg-background/60"
                 required
               />
             </div>
+            {!editingMember && (
+              <div className="space-y-1.5">
+                <Label htmlFor="tm-password">Initial Login Password *</Label>
+                <Input
+                  id="tm-password"
+                  type="password"
+                  value={formPassword}
+                  onChange={(e) => setFormPassword(e.target.value)}
+                  placeholder="Min. 6 characters"
+                  className="bg-background/60 font-mono"
+                  required
+                />
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label>Role</Label>
@@ -438,6 +495,7 @@ export default function TeamPage() {
                     <SelectItem value="Admin">Admin</SelectItem>
                     <SelectItem value="Sales Manager">Sales Manager</SelectItem>
                     <SelectItem value="Sales Executive">Sales Executive</SelectItem>
+                    <SelectItem value="Operations">Operations</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -544,11 +602,18 @@ export default function TeamPage() {
             })}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setAssignModalMember(null)}>
+            <Button
+              variant="outline"
+              onClick={() => setAssignModalMember(null)}
+              disabled={isAssigning}
+            >
               Cancel
             </Button>
-            <Button onClick={handleConfirmAssign} disabled={selectedLeadIds.length === 0}>
-              Assign {selectedLeadIds.length} Lead(s)
+            <Button
+              onClick={handleConfirmAssign}
+              disabled={selectedLeadIds.length === 0 || isAssigning}
+            >
+              {isAssigning ? "Assigning..." : `Assign ${selectedLeadIds.length} Lead(s)`}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -568,12 +633,20 @@ export default function TeamPage() {
         }
         confirmLabel={toggleTarget?.active ? "Deactivate" : "Activate"}
         destructive={Boolean(toggleTarget?.active)}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (toggleTarget) {
-            updateTeamMember(toggleTarget.id, { active: !toggleTarget.active });
-            toast({
-              title: `${toggleTarget.name} ${toggleTarget.active ? "deactivated" : "activated"}`,
-            });
+            try {
+              await updateTeamMember(toggleTarget.id, { active: !toggleTarget.active });
+              toast({
+                title: `${toggleTarget.name} ${toggleTarget.active ? "deactivated" : "activated"}`,
+              });
+            } catch (error) {
+              toast({
+                title: "Action failed",
+                description: error instanceof Error ? error.message : "Could not update member.",
+                variant: "destructive",
+              });
+            }
           }
           setToggleTarget(null);
         }}

@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
-import { Calculator, FileText } from "lucide-react";
-import { HotelPreference, Lead, QuotationStatus, TripType } from "@/types/crm";
+import { useEffect, useMemo, useState } from "react";
+import { Calculator, FileText, Hotel, RefreshCw } from "lucide-react";
+import { HotelPreference, Lead, Quotation, QuotationStatus, TripType } from "@/types/crm";
 import { useCrm } from "@/context/CrmContext";
 import {
   HOTEL_PREFERENCES,
@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { DatePicker } from "@/components/common/DatePickers";
+import { EntityCombobox } from "@/components/common/EntityCombobox";
 
 interface QuotationFormModalProps {
   open: boolean;
@@ -35,6 +36,7 @@ interface QuotationFormModalProps {
   defaultLead?: Lead | null;
   defaultPackageId?: string | null;
   defaultItineraryId?: string | null;
+  editingQuotation?: Quotation | null;
 }
 
 export function QuotationFormModal({
@@ -43,9 +45,11 @@ export function QuotationFormModal({
   defaultLead,
   defaultPackageId,
   defaultItineraryId,
+  editingQuotation,
 }: QuotationFormModalProps) {
-  const { leads, packages, itineraries, settings, addQuotation } = useCrm();
+  const { leads, packages, itineraries, hotels, suppliers, settings, addQuotation, reviseQuotation } = useCrm();
   const { toast } = useToast();
+  const [submitting, setSubmitting] = useState(false);
 
   const [selectedLeadId, setSelectedLeadId] = useState<string>("");
   const [selectedPkgId, setSelectedPkgId] = useState<string>("custom");
@@ -65,6 +69,8 @@ export function QuotationFormModal({
   const [mealsCost, setMealsCost] = useState("8500");
   const [activitiesCost, setActivitiesCost] = useState("6500");
   const [otherCost, setOtherCost] = useState("2500");
+  const [transportSupplierId, setTransportSupplierId] = useState("");
+  const [activitySupplierId, setActivitySupplierId] = useState("");
   const [markupPercent, setMarkupPercent] = useState("15");
   const [taxPercent, setTaxPercent] = useState(
     String(settings.taxConfig?.defaultGstPercent ?? 5),
@@ -80,6 +86,62 @@ export function QuotationFormModal({
 
   const activeLead = leads.find((l) => l.id === selectedLeadId);
 
+  const computeItineraryStayCost = (itinId: string) => {
+    const itin = itineraries.find((i) => i.id === itinId);
+    if (!itin || !itin.days?.length) return { total: 0, breakdown: [] as string[] };
+    let total = 0;
+    const stays = new Map<string, number>();
+    itin.days.forEach((d) => {
+      let rate = d.b2bRate !== null && d.b2bRate !== undefined ? Number(d.b2bRate) : 0;
+      if (rate <= 0 && d.hotelRefId) {
+        const matchedHotel = hotels.find((h) => h.id === d.hotelRefId);
+        const tier =
+          matchedHotel?.roomRates?.find((r) => r.roomType === d.roomType) ||
+          matchedHotel?.roomRates?.[0];
+        if (tier) rate = Number(tier.b2bRate || 0);
+      }
+      if (rate > 0) {
+        const rooms = Math.max(1, Number(d.roomsCount || 1));
+        total += rate * rooms;
+        const label = d.hotelName || "Hotel";
+        stays.set(label, (stays.get(label) || 0) + 1);
+      }
+    });
+    const breakdown = Array.from(stays.entries()).map(([name, nights]) => `${name} (${nights}N)`);
+    return { total, breakdown };
+  };
+
+  const itineraryCostSummary = useMemo(
+    () => (selectedItinId !== "none" ? computeItineraryStayCost(selectedItinId) : { total: 0, breakdown: [] }),
+    [selectedItinId, itineraries, hotels],
+  );
+
+  const transportSupplierOptions = useMemo(
+    () =>
+      suppliers
+        .filter((s) => s.active && (s.category === "Transport" || s.category === "DMC" || s.category === "Airline"))
+        .map((s) => ({
+          value: s.id,
+          label: s.name,
+          badge: s.category,
+          sublabel: `${s.destination || s.city} • ${s.phone}`,
+        })),
+    [suppliers],
+  );
+
+  const activitySupplierOptions = useMemo(
+    () =>
+      suppliers
+        .filter((s) => s.active && (s.category === "Activity" || s.category === "DMC"))
+        .map((s) => ({
+          value: s.id,
+          label: s.name,
+          badge: s.category,
+          sublabel: `${s.destination || s.city} • ${s.phone}`,
+        })),
+    [suppliers],
+  );
+
   const applySuggestedCosts = (targetBudget: number) => {
     const internalBase = Math.round(targetBudget * 0.78);
     setHotelCost(String(Math.round(internalBase * 0.52)));
@@ -91,6 +153,39 @@ export function QuotationFormModal({
 
   useEffect(() => {
     if (!open) return;
+    if (editingQuotation) {
+      setSelectedLeadId(editingQuotation.leadId);
+      setDestination(editingQuotation.destination);
+      setDepartureCity(editingQuotation.departureCity);
+      setTravelStartDate(editingQuotation.travelStartDate);
+      setTravelEndDate(editingQuotation.travelEndDate);
+      setAdults(String(editingQuotation.adults));
+      setChildren(String(editingQuotation.children));
+      setTripType(editingQuotation.tripType);
+      setHotelPreference(editingQuotation.hotelPreference);
+      setSelectedPkgId(editingQuotation.packageId || "custom");
+      setSelectedItinId(editingQuotation.itineraryId || "none");
+      if (editingQuotation.costing) {
+        setHotelCost(String(editingQuotation.costing.hotelCost || 0));
+        setTransportCost(String(editingQuotation.costing.transportCost || 0));
+        setMealsCost(String(editingQuotation.costing.mealsCost || 0));
+        setActivitiesCost(String(editingQuotation.costing.activitiesCost || 0));
+        setOtherCost(String(editingQuotation.costing.otherCost || 0));
+        setTransportSupplierId(editingQuotation.costing.transportSupplierId || "");
+        setActivitySupplierId(editingQuotation.costing.activitySupplierId || "");
+        setMarkupPercent(String(editingQuotation.costing.markupPercent ?? 15));
+        setTaxPercent(String(editingQuotation.costing.taxPercent ?? 5));
+      }
+      setDiscount(String(editingQuotation.discount || 0));
+      setInclusionsNote(editingQuotation.inclusionsNote);
+      setExclusionsNote(editingQuotation.exclusionsNote || "");
+      setValidUntil(
+        editingQuotation.validUntil || new Date(Date.now() + 7 * 86400 * 1000).toISOString().slice(0, 10),
+      );
+      setStatus("Revised");
+      return;
+    }
+
     const targetLead =
       defaultLead ||
       leads.find((l) => l.status !== "converted" && l.status !== "lost") ||
@@ -120,11 +215,20 @@ export function QuotationFormModal({
       setInclusionsNote("Private sightseeing cab, hotel stay with breakfast & dinner.");
     }
 
-    setSelectedItinId(defaultItineraryId || "none");
+    const nextItinId = defaultItineraryId || "none";
+    setSelectedItinId(nextItinId);
+    if (nextItinId !== "none") {
+      const stayCalc = computeItineraryStayCost(nextItinId);
+      if (stayCalc.total > 0) {
+        setHotelCost(String(stayCalc.total));
+      }
+    }
+    setTransportSupplierId("");
+    setActivitySupplierId("");
     setTaxPercent(String(settings.taxConfig?.defaultGstPercent ?? 5));
     setValidUntil(new Date(Date.now() + 7 * 86400 * 1000).toISOString().slice(0, 10));
     setStatus("Sent");
-  }, [open, defaultLead, defaultPackageId, defaultItineraryId]);
+  }, [open, editingQuotation, defaultLead, defaultPackageId, defaultItineraryId]);
 
   const handleLeadSelect = (leadId: string) => {
     setSelectedLeadId(leadId);
@@ -183,68 +287,116 @@ export function QuotationFormModal({
   const totalPreview = Math.max(0, taxableSubtotal + taxesAndFees);
   const estimatedProfit = taxableSubtotal - internalTotalCost;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeLead) return;
 
     const pkg = packages.find((p) => p.id === selectedPkgId);
     const itin = itineraries.find((i) => i.id === selectedItinId);
+    const tSup = suppliers.find((s) => s.id === transportSupplierId);
+    const aSup = suppliers.find((s) => s.id === activitySupplierId);
+    const costingPayload = {
+      hotelCost: hCost,
+      transportCost: tCost,
+      mealsCost: mCost,
+      activitiesCost: aCost,
+      otherCost: oCost,
+      internalTotalCost,
+      markupPercent: markupPct,
+      markupAmount,
+      taxPercent: gstPct,
+      estimatedProfit,
+      transportSupplierId: tSup?.id || null,
+      transportVendorName: tSup?.name || "",
+      activitySupplierId: aSup?.id || null,
+      activityVendorName: aSup?.name || "",
+    };
 
-    const created = addQuotation({
-      leadId: activeLead.id,
-      customerId: activeLead.customerId || null,
-      itineraryId: itin?.id || null,
-      customerName: activeLead.name,
-      customerPhone: activeLead.phone,
-      customerEmail: activeLead.email,
-      destination,
-      departureCity,
-      packageId: pkg?.id || null,
-      packageTitle: itin?.title || pkg?.title || `${destination} Custom Itinerary`,
-      travelStartDate,
-      travelEndDate,
-      adults: Math.max(1, Number(adults) || 2),
-      children: Math.max(0, Number(children) || 0),
-      tripType,
-      hotelPreference,
-      baseAmount: customerLandBase,
-      flightAndTransfers: customerTransport,
-      taxesAndFees,
-      discount: discAmt,
-      costing: {
-        hotelCost: hCost,
-        transportCost: tCost,
-        mealsCost: mCost,
-        activitiesCost: aCost,
-        otherCost: oCost,
-        internalTotalCost,
-        markupPercent: markupPct,
-        markupAmount,
-        taxPercent: gstPct,
-        estimatedProfit,
-      },
-      status,
-      validUntil,
-      assignedToId: activeLead.assignedToId,
-      inclusionsNote,
-      exclusionsNote,
-    });
-
-    toast({
-      title: `Quotation ${created.quoteNumber} created`,
-      description: `Selling Total ${formatCurrency(created.totalAmount, settings.currency)} (Est. Margin ${formatCurrency(estimatedProfit, settings.currency)}).`,
-    });
-    onOpenChange(false);
+    setSubmitting(true);
+    try {
+      if (editingQuotation) {
+        const revised = await reviseQuotation(editingQuotation.id, {
+          itineraryId: itin?.id || null,
+          packageId: pkg?.id || null,
+          packageTitle: itin?.title || pkg?.title || `${destination} Custom Itinerary`,
+          destination,
+          departureCity,
+          travelStartDate,
+          travelEndDate,
+          adults: Math.max(1, Number(adults) || 2),
+          children: Math.max(0, Number(children) || 0),
+          tripType,
+          hotelPreference,
+          baseAmount: customerLandBase,
+          flightAndTransfers: customerTransport,
+          taxesAndFees,
+          discount: discAmt,
+          costing: costingPayload,
+          status: "Revised",
+          validUntil,
+          inclusionsNote,
+          exclusionsNote,
+        });
+        toast({
+          title: `Quotation ${revised.quoteNumber} revised (v${revised.currentVersion})`,
+          description: `Snapshot saved cleanly. Total ${formatCurrency(revised.totalAmount, settings.currency)}.`,
+        });
+      } else {
+        const created = await addQuotation({
+          leadId: activeLead.id,
+          customerId: activeLead.customerId || null,
+          itineraryId: itin?.id || null,
+          customerName: activeLead.name,
+          customerPhone: activeLead.phone,
+          customerEmail: activeLead.email,
+          destination,
+          departureCity,
+          packageId: pkg?.id || null,
+          packageTitle: itin?.title || pkg?.title || `${destination} Custom Itinerary`,
+          travelStartDate,
+          travelEndDate,
+          adults: Math.max(1, Number(adults) || 2),
+          children: Math.max(0, Number(children) || 0),
+          tripType,
+          hotelPreference,
+          baseAmount: customerLandBase,
+          flightAndTransfers: customerTransport,
+          taxesAndFees,
+          discount: discAmt,
+          costing: costingPayload,
+          status,
+          validUntil,
+          assignedToId: activeLead.assignedToId,
+          inclusionsNote,
+          exclusionsNote,
+        });
+        toast({
+          title: `Quotation ${created.quoteNumber} created`,
+          description: `Selling Total ${formatCurrency(created.totalAmount, settings.currency)} (Est. Margin ${formatCurrency(estimatedProfit, settings.currency)}).`,
+        });
+      }
+      onOpenChange(false);
+    } catch (error) {
+      toast({
+        title: "Quotation could not be saved",
+        description: error instanceof Error ? error.message : "Failed to save quotation.",
+        variant: "destructive",
+      });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="bg-card border-border/60 sm:max-w-[740px] max-h-[92vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <FileText className="w-5 h-5 text-primary" />
-            Advanced Travel Quotation & Costing
-          </DialogTitle>
+            <DialogTitle className="flex items-center gap-2">
+              <FileText className="w-5 h-5 text-primary" />
+              {editingQuotation
+                ? `Revise Quotation #${editingQuotation.quoteNumber} (New Snapshot v${(editingQuotation.currentVersion || 1) + 1})`
+                : "Advanced Travel Quotation & Costing"}
+            </DialogTitle>
           <DialogDescription>
             Enter internal vendor costs, markup %, discount, and GST. Internal margins are strictly
             hidden from ASL customer-facing PDFs.
@@ -271,7 +423,22 @@ export function QuotationFormModal({
 
             <div className="space-y-1.5">
               <Label>Link Saved Itinerary (Optional)</Label>
-              <Select value={selectedItinId} onValueChange={setSelectedItinId}>
+              <Select
+                value={selectedItinId}
+                onValueChange={(nextId) => {
+                  setSelectedItinId(nextId);
+                  if (nextId !== "none") {
+                    const calc = computeItineraryStayCost(nextId);
+                    if (calc.total > 0) {
+                      setHotelCost(String(calc.total));
+                      toast({
+                        title: "Hotel cost synced from itinerary",
+                        description: `${calc.breakdown.join(" + ")} = ${formatCurrency(calc.total, settings.currency)}`,
+                      });
+                    }
+                  }
+                }}
+              >
                 <SelectTrigger className="bg-background/60">
                   <SelectValue placeholder="No itinerary linked" />
                 </SelectTrigger>
@@ -400,14 +567,64 @@ export function QuotationFormModal({
 
           {/* Internal Costing Sheet */}
           <div className="p-4 rounded-xl bg-muted/30 border border-border/60 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between flex-wrap gap-2">
               <span className="text-xs font-semibold uppercase tracking-wider text-foreground flex items-center gap-1.5">
                 <Calculator className="w-3.5 h-3.5 text-primary" />
                 Internal B2B Costing Sheet (Confidential — Hidden on PDF)
               </span>
-              <span className="font-mono text-xs text-muted-foreground">
-                Net Cost: {formatCurrency(internalTotalCost, settings.currency)}
-              </span>
+              <div className="flex items-center gap-2">
+                {itineraryCostSummary.total > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-6 text-[11px] px-2"
+                    onClick={() => setHotelCost(String(itineraryCostSummary.total))}
+                  >
+                    <RefreshCw className="w-3 h-3 mr-1" />
+                    Use B2B Stay Cost ({formatCurrency(itineraryCostSummary.total, settings.currency)})
+                  </Button>
+                )}
+                <span className="font-mono text-xs text-muted-foreground">
+                  Net Cost: {formatCurrency(internalTotalCost, settings.currency)}
+                </span>
+              </div>
+            </div>
+
+            {itineraryCostSummary.breakdown.length > 0 && (
+              <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 rounded-lg px-2.5 py-1.5">
+                <Hotel className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Contracted stays from itinerary: {itineraryCostSummary.breakdown.join(" • ")}
+                </span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-[11px]">Preferred Transport / DMC Supplier (Internal)</Label>
+                <EntityCombobox
+                  value={transportSupplierId}
+                  onValueChange={setTransportSupplierId}
+                  options={transportSupplierOptions}
+                  placeholder="Assign transport/DMC partner (optional)..."
+                  searchPlaceholder="Search transport or DMC..."
+                  clearLabel="Assign later in Operations"
+                  className="h-8 bg-background/80"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-[11px]">Preferred Activity Supplier (Internal)</Label>
+                <EntityCombobox
+                  value={activitySupplierId}
+                  onValueChange={setActivitySupplierId}
+                  options={activitySupplierOptions}
+                  placeholder="Assign activity partner (optional)..."
+                  searchPlaceholder="Search activity partner..."
+                  clearLabel="Assign later in Operations"
+                  className="h-8 bg-background/80"
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">

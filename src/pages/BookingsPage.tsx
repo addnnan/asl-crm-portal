@@ -52,6 +52,7 @@ import { DataPagination } from "@/components/common/DataPagination";
 import { StatCardsSkeleton, TableSkeleton } from "@/components/common/Skeletons";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ConvertToBookingModal } from "@/components/leads/ConvertToBookingModal";
+import { BookingServicesPanel } from "@/components/bookings/BookingServicesPanel";
 import { useToast } from "@/hooks/use-toast";
 
 export default function BookingsPage() {
@@ -64,6 +65,7 @@ export default function BookingsPage() {
     getMemberName,
     updateBooking,
     updateBookingOperations,
+    completeBooking,
     recordBookingPayment,
     generateDefaultVouchersForBooking,
     createInvoiceFromBooking,
@@ -157,18 +159,26 @@ export default function BookingsPage() {
 
   const paginated = filtered.slice((page - 1) * pageSize, page * pageSize);
 
-  const handleRecordPayment = (e: React.FormEvent) => {
+  const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!paymentBooking) return;
     const amt = Number(paymentAmount) || 0;
     if (amt <= 0) return;
-    recordBookingPayment(paymentBooking.id, amt);
-    toast({
-      title: "Payment recorded",
-      description: `Added ${formatCurrency(amt, settings.currency)} to ${paymentBooking.bookingNumber}.`,
-    });
-    setPaymentBooking(null);
-    setPaymentAmount("");
+    try {
+      await recordBookingPayment(paymentBooking.id, amt);
+      toast({
+        title: "Payment recorded",
+        description: `Added ${formatCurrency(amt, settings.currency)} to ${paymentBooking.bookingNumber}.`,
+      });
+      setPaymentBooking(null);
+      setPaymentAmount("");
+    } catch (error) {
+      toast({
+        title: "Payment failed",
+        description: error instanceof Error ? error.message : "Could not record payment.",
+        variant: "destructive",
+      });
+    }
   };
 
   return (
@@ -360,6 +370,9 @@ export default function BookingsPage() {
                           title={bk.hotelName}
                         >
                           {bk.hotelName}
+                          {(bk.services?.filter((s) => s.serviceType === "Hotel" && s.status !== "Cancelled").length || 0) > 1
+                            ? ` (+${bk.services!.filter((s) => s.serviceType === "Hotel" && s.status !== "Cancelled").length - 1} stay)`
+                            : ""}
                         </p>
                       </td>
                       <td className="px-4 py-3.5 font-mono text-xs text-muted-foreground">
@@ -517,7 +530,7 @@ export default function BookingsPage() {
           if (!open) setDetailBooking(null);
         }}
       >
-        <DialogContent className="bg-card border-border/60 sm:max-w-[680px] max-h-[90vh] overflow-y-auto">
+        <DialogContent className="bg-card border-border/60 sm:max-w-[820px] max-h-[90vh] overflow-y-auto">
           {detailBooking && (
             <>
               <DialogHeader>
@@ -551,6 +564,9 @@ export default function BookingsPage() {
                     {detailBooking.email}
                   </p>
                 </div>
+
+                {/* Assigned Services & Supplier Directory Links */}
+                <BookingServicesPanel booking={detailBooking} />
 
                 {/* Supplier Confirmation & Operations Tracking */}
                 <div className="p-4 rounded-xl bg-muted/25 border border-border/60 space-y-3">
@@ -736,11 +752,19 @@ export default function BookingsPage() {
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => {
-                    generateDefaultVouchersForBooking(detailBooking);
-                    toast({ title: `Vouchers ready for #${detailBooking.bookingNumber}` });
-                    setDetailBooking(null);
-                    navigate("/vouchers");
+                  onClick={async () => {
+                    try {
+                      await generateDefaultVouchersForBooking(detailBooking);
+                      toast({ title: `Vouchers ready for #${detailBooking.bookingNumber}` });
+                      setDetailBooking(null);
+                      navigate("/vouchers");
+                    } catch (err) {
+                      toast({
+                        title: "Voucher generation failed",
+                        description: err instanceof Error ? err.message : "Failed to generate vouchers.",
+                        variant: "destructive",
+                      });
+                    }
                   }}
                 >
                   <FileCheck2 className="w-4 h-4 mr-1.5" />
@@ -749,27 +773,71 @@ export default function BookingsPage() {
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => {
-                    const existingInv = invoices.find((i) => i.bookingId === detailBooking.id);
-                    const inv = existingInv || createInvoiceFromBooking(detailBooking);
-                    toast({ title: `Invoice ${inv.invoiceNumber} ready` });
-                    setDetailBooking(null);
-                    navigate("/invoices");
+                  onClick={async () => {
+                    try {
+                      const existingInv = invoices.find((i) => i.bookingId === detailBooking.id);
+                      const inv = existingInv || (await createInvoiceFromBooking(detailBooking));
+                      toast({ title: `Invoice ${inv.invoiceNumber} ready` });
+                      setDetailBooking(null);
+                      navigate("/invoices");
+                    } catch (err) {
+                      toast({
+                        title: "Invoice creation failed",
+                        description: err instanceof Error ? err.message : "Failed to create invoice.",
+                        variant: "destructive",
+                      });
+                    }
                   }}
                 >
                   <Receipt className="w-4 h-4 mr-1.5" />
                   {invoices.some((i) => i.bookingId === detailBooking.id) ? "View Invoice" : "Generate Invoice"}
                 </Button>
+                {detailBooking.bookingStatus !== "Completed" &&
+                  detailBooking.bookingStatus !== "Cancelled" && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="border-emerald-500/30 text-emerald-500 hover:bg-emerald-500/10"
+                      onClick={async () => {
+                        try {
+                          await completeBooking(detailBooking.id);
+                          toast({
+                            title: `Trip #${detailBooking.bookingNumber} marked completed`,
+                            description: "Customer travel history and audit log updated.",
+                          });
+                          setDetailBooking(null);
+                        } catch (err) {
+                          toast({
+                            title: "Trip completion failed",
+                            description: err instanceof Error ? err.message : "Could not complete trip.",
+                            variant: "destructive",
+                          });
+                        }
+                      }}
+                    >
+                      <CheckCircle2 className="w-4 h-4 mr-1.5" />
+                      Complete Trip
+                    </Button>
+                  )}
                 <Button
                   type="button"
-                  onClick={() => {
-                    updateBookingOperations(
-                      detailBooking.id,
-                      opsForm,
-                      opsAssignee === "unassigned" ? null : opsAssignee,
-                    );
-                    toast({ title: `Operations updated for #${detailBooking.bookingNumber}` });
-                    setDetailBooking(null);
+                  onClick={async () => {
+                    try {
+                      await updateBookingOperations(
+                        detailBooking.id,
+                        opsForm,
+                        opsAssignee === "unassigned" ? null : opsAssignee,
+                        detailBooking.bookingStatus,
+                      );
+                      toast({ title: `Operations updated for #${detailBooking.bookingNumber}` });
+                      setDetailBooking(null);
+                    } catch (err) {
+                      toast({
+                        title: "Operations update failed",
+                        description: err instanceof Error ? err.message : "Failed to save operations.",
+                        variant: "destructive",
+                      });
+                    }
                   }}
                 >
                   Save Operations

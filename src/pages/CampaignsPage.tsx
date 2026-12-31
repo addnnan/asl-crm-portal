@@ -90,51 +90,75 @@ export default function CampaignsPage() {
 
   const paginated = filteredCampaigns.slice((page - 1) * pageSize, page * pageSize);
 
-  const toggleIntegration = (channel: "facebook" | "whatsapp", connected: boolean) => {
-    updateSettings({
-      integrations: {
-        ...settings.integrations,
-        [channel]: {
-          ...settings.integrations[channel],
-          connected,
-          webhookStatus: connected ? "Simulated Active" : "Placeholder",
+  const toggleIntegration = async (channel: "facebook" | "whatsapp", connected: boolean) => {
+    try {
+      await updateSettings({
+        integrations: {
+          ...settings.integrations,
+          [channel]: {
+            ...settings.integrations[channel],
+            connected,
+            webhookStatus: connected ? "Simulated Active" : "Placeholder",
+          },
         },
-      },
-    });
-    toast({
-      title: `${channel === "facebook" ? "Facebook Lead Ads" : "WhatsApp Business"} ${
-        connected ? "enabled (placeholder)" : "paused"
-      }`,
-      description: "Placeholder integration status updated in LocalStorage.",
-    });
+      });
+      toast({
+        title: `${channel === "facebook" ? "Facebook Lead Ads" : "WhatsApp Business"} ${
+          connected ? "enabled (placeholder)" : "paused"
+        }`,
+        description: "Placeholder integration status saved.",
+      });
+    } catch (error) {
+      toast({
+        title: "Update failed",
+        description: error instanceof Error ? error.message : "Could not update connector.",
+        variant: "destructive",
+      });
+    }
   };
 
-  const handleCreateCampaign = (e: React.FormEvent) => {
+  const handleCreateCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim()) return;
-    addCampaign({
-      name: newName.trim(),
-      source: newSource,
-      destinationFocus: "Kashmir & Domestic",
-      status: "Active",
-      budget: Number(newBudget) || 75000,
-      spent: 0,
-      clicks: 0,
-      leadsGenerated: 0,
-      conversions: 0,
-      startDate: new Date().toISOString().slice(0, 10),
-      endDate: null,
-      objective: newObjective.trim() || "Holiday Bookings",
-    });
-    toast({ title: "Campaign created", description: newName.trim() });
-    setNewName("");
-    setCreateOpen(false);
+    try {
+      await addCampaign({
+        name: newName.trim(),
+        source: newSource,
+        destinationFocus: "Kashmir & Domestic",
+        status: "Active",
+        budget: Number(newBudget) || 75000,
+        spent: 0,
+        clicks: 0,
+        leadsGenerated: 0,
+        conversions: 0,
+        startDate: new Date().toISOString().slice(0, 10),
+        endDate: null,
+        objective: newObjective.trim() || "Holiday Bookings",
+      });
+      toast({ title: "Campaign created", description: newName.trim() });
+      setNewName("");
+      setCreateOpen(false);
+    } catch (error) {
+      toast({
+        title: "Campaign creation failed",
+        description: error instanceof Error ? error.message : "Could not create campaign.",
+        variant: "destructive",
+      });
+    }
   };
 
-  const toggleCampaignStatus = (id: string, current: CampaignStatus) => {
+  const toggleCampaignStatus = async (id: string, current: CampaignStatus) => {
     const next: CampaignStatus = current === "Active" ? "Paused" : "Active";
-    updateCampaign(id, { status: next });
-    toast({ title: `Campaign ${next.toLowerCase()}` });
+    try {
+      await updateCampaign(id, { status: next });
+      toast({ title: `Campaign ${next.toLowerCase()}` });
+    } catch (error) {
+      toast({
+        title: "Status update failed",
+        description: error instanceof Error ? error.message : "Could not update campaign.",
+        variant: "destructive",
+      });
+    }
   };
 
   return (

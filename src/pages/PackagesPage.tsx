@@ -53,6 +53,7 @@ export default function PackagesPage() {
 
   const [pkgModalOpen, setPkgModalOpen] = useState(false);
   const [editingPkg, setEditingPkg] = useState<TourPackage | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
   const [formTitle, setFormTitle] = useState("");
   const [formCode, setFormCode] = useState("");
@@ -141,9 +142,9 @@ export default function PackagesPage() {
     );
   };
 
-  const handleSavePackage = (e: React.FormEvent) => {
+  const handleSavePackage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formTitle.trim() || !formDest.trim()) return;
+    if (!formTitle.trim() || !formDest.trim() || isSaving) return;
     const nights = Math.max(1, Number(formNights) || 4);
     const payload = {
       code: formCode.trim() || `PKG-${Date.now().toString().slice(-4)}`,
@@ -168,14 +169,25 @@ export default function PackagesPage() {
       description: formDesc.trim() || `${nights}N/${nights + 1}D ${formDest.trim()} tour package.`,
     };
 
-    if (editingPkg) {
-      updatePackage(editingPkg.id, payload);
-      toast({ title: "Tour package updated" });
-    } else {
-      addPackage(payload);
-      toast({ title: "Tour package created", description: payload.title });
+    setIsSaving(true);
+    try {
+      if (editingPkg) {
+        await updatePackage(editingPkg.id, payload);
+        toast({ title: "Tour package updated" });
+      } else {
+        const created = await addPackage(payload);
+        toast({ title: "Tour package created", description: created.title });
+      }
+      setPkgModalOpen(false);
+    } catch (error) {
+      toast({
+        title: "Package could not be saved",
+        description: error instanceof Error ? error.message : "Failed to save package.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsSaving(false);
     }
-    setPkgModalOpen(false);
   };
 
   return (
@@ -551,10 +563,23 @@ export default function PackagesPage() {
               </div>
             </div>
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setPkgModalOpen(false)}>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setPkgModalOpen(false)}
+                disabled={isSaving}
+              >
                 Cancel
               </Button>
-              <Button type="submit">{editingPkg ? "Save Package" : "Create Package"}</Button>
+              <Button type="submit" disabled={isSaving}>
+                {isSaving
+                  ? editingPkg
+                    ? "Saving..."
+                    : "Creating..."
+                  : editingPkg
+                    ? "Save Package"
+                    : "Create Package"}
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>

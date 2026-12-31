@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useCrm } from "@/context/CrmContext";
 import { useSimulatedLoading } from "@/hooks/useSimulatedLoading";
+import { openAuthenticatedPdf } from "@/api/client";
 import { Voucher, VoucherType } from "@/types/crm";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,6 +39,7 @@ import { StatCardsSkeleton, TableSkeleton } from "@/components/common/Skeletons"
 import { EmptyState } from "@/components/common/EmptyState";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { DatePicker } from "@/components/common/DatePickers";
+import { EntityCombobox } from "@/components/common/EntityCombobox";
 import { useToast } from "@/hooks/use-toast";
 
 const TYPE_STYLES: Record<VoucherType, string> = {
@@ -47,8 +49,16 @@ const TYPE_STYLES: Record<VoucherType, string> = {
 };
 
 export default function VouchersPage() {
-  const { vouchers, bookings, settings, addVoucher, generateDefaultVouchersForBooking, deleteVoucher } =
-    useCrm();
+  const {
+    vouchers,
+    bookings,
+    hotels,
+    suppliers,
+    settings,
+    addVoucher,
+    generateDefaultVouchersForBooking,
+    deleteVoucher,
+  } = useCrm();
   const { toast } = useToast();
   const isLoading = useSimulatedLoading(260);
 
@@ -61,6 +71,9 @@ export default function VouchersPage() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const [formBookingId, setFormBookingId] = useState(bookings[0]?.id || "");
+  const [formServiceId, setFormServiceId] = useState("");
+  const [formHotelId, setFormHotelId] = useState("");
+  const [formSupplierId, setFormSupplierId] = useState("");
   const [formType, setFormType] = useState<VoucherType>("Hotel");
   const [formSupplier, setFormSupplier] = useState("");
   const [formConfNo, setFormConfNo] = useState("");
@@ -94,15 +107,94 @@ export default function VouchersPage() {
 
   const paginated = filtered.slice((page - 1) * pageSize, page * pageSize);
 
+  const selectedBooking = bookings.find((b) => b.id === formBookingId);
+  const bookingServices = selectedBooking?.services || [];
+
+  const hotelOptions = useMemo(
+    () =>
+      hotels
+        .filter((h) => h.active)
+        .map((h) => ({
+          value: h.id,
+          label: h.name,
+          badge: h.starCategory,
+          sublabel: `${h.destination} • In ${h.checkInTime} / Out ${h.checkOutTime}`,
+        })),
+    [hotels],
+  );
+
+  const supplierOptions = useMemo(
+    () =>
+      suppliers
+        .filter((s) => s.active)
+        .map((s) => ({
+          value: s.id,
+          label: s.name,
+          badge: s.category,
+          sublabel: `${s.destination || s.city} • ${s.phone}`,
+        })),
+    [suppliers],
+  );
+
+  const applyServiceToForm = (svcId: string) => {
+    setFormServiceId(svcId);
+    const svc = bookingServices.find((s) => s.id === svcId);
+    if (!svc || !selectedBooking) return;
+    const kind: VoucherType =
+      svc.serviceType === "Hotel" || svc.serviceType === "Transport" || svc.serviceType === "Activity"
+        ? svc.serviceType
+        : "Activity";
+    setFormType(kind);
+    setFormHotelId(svc.hotelId || "");
+    setFormSupplierId(svc.supplierId || "");
+    setFormSupplier(svc.providerName || svc.title);
+    setFormConfNo(svc.confirmationNumber || `CONF-${selectedBooking.bookingNumber.slice(-4)}`);
+    setFormTitle(`${svc.providerName || svc.title} — ${kind} Voucher`);
+    setFormServiceDate(svc.serviceDate || selectedBooking.travelStartDate);
+    setFormEndDate(svc.endDate || selectedBooking.travelEndDate);
+    setFormDetails(
+      kind === "Hotel"
+        ? `${selectedBooking.adults}A${selectedBooking.children ? ` + ${selectedBooking.children}C` : ""} • ${svc.roomType || "Deluxe Room"}`
+        : svc.notes || `${selectedBooking.destination} ${kind}`,
+    );
+    setFormInclusions(
+      svc.mealPlan ? `Meal Plan: ${svc.mealPlan}` : "As per confirmed package schedule",
+    );
+    if (svc.hotelDetails) {
+      setFormPickup(
+        `Check-in: ${svc.hotelDetails.checkInTime} hrs | Check-out: ${svc.hotelDetails.checkOutTime} hrs${svc.hotelDetails.address ? ` | ${svc.hotelDetails.address}` : ""}`,
+      );
+    }
+  };
+
   const openCreateModal = () => {
     const bk = bookings[0];
+    setFormServiceId("");
+    setFormHotelId("");
+    setFormSupplierId("");
     if (bk) {
       setFormBookingId(bk.id);
-      setFormSupplier(bk.hotelName);
-      setFormConfNo(`CONF-${bk.bookingNumber.slice(-4)}`);
+      const firstSvc = bk.services?.[0];
+      if (firstSvc) {
+        setFormServiceId(firstSvc.id);
+        setFormHotelId(firstSvc.hotelId || "");
+        setFormSupplierId(firstSvc.supplierId || "");
+        setFormSupplier(firstSvc.providerName || bk.hotelName);
+        setFormConfNo(firstSvc.confirmationNumber || `CONF-${bk.bookingNumber.slice(-4)}`);
+        setFormServiceDate(firstSvc.serviceDate || bk.travelStartDate);
+        setFormEndDate(firstSvc.endDate || bk.travelEndDate);
+        if (firstSvc.hotelDetails) {
+          setFormPickup(
+            `Check-in: ${firstSvc.hotelDetails.checkInTime} hrs | Check-out: ${firstSvc.hotelDetails.checkOutTime} hrs`,
+          );
+        }
+      } else {
+        setFormSupplier(bk.hotelName);
+        setFormConfNo(`CONF-${bk.bookingNumber.slice(-4)}`);
+        setFormServiceDate(bk.travelStartDate);
+        setFormEndDate(bk.travelEndDate);
+      }
       setFormTitle(`${bk.packageTitle} — Service Voucher`);
-      setFormServiceDate(bk.travelStartDate);
-      setFormEndDate(bk.travelEndDate);
       setFormDetails(`${bk.adults} Adults${bk.children ? `, ${bk.children} Children` : ""} • ${bk.hotelPreference}`);
       setFormInclusions("Breakfast & Dinner (MAP) + Airport Transfers");
     }
@@ -112,52 +204,80 @@ export default function VouchersPage() {
 
   const handleBookingPick = (bkId: string) => {
     setFormBookingId(bkId);
+    setFormServiceId("");
+    setFormHotelId("");
+    setFormSupplierId("");
     const bk = bookings.find((b) => b.id === bkId);
     if (!bk) return;
-    setFormSupplier(formType === "Hotel" ? bk.hotelName : bk.operations?.transportVendor || `${bk.destination} Partner`);
-    setFormConfNo(bk.operations?.hotelConfirmationNo || `CONF-${bk.bookingNumber.slice(-4)}`);
+    const firstSvc = bk.services?.[0];
+    if (firstSvc) {
+      setFormServiceId(firstSvc.id);
+      setFormHotelId(firstSvc.hotelId || "");
+      setFormSupplierId(firstSvc.supplierId || "");
+      setFormSupplier(firstSvc.providerName || bk.hotelName);
+      setFormConfNo(firstSvc.confirmationNumber || `CONF-${bk.bookingNumber.slice(-4)}`);
+      setFormServiceDate(firstSvc.serviceDate || bk.travelStartDate);
+      setFormEndDate(firstSvc.endDate || bk.travelEndDate);
+    } else {
+      setFormSupplier(formType === "Hotel" ? bk.hotelName : bk.operations?.transportVendor || `${bk.destination} Partner`);
+      setFormConfNo(bk.operations?.hotelConfirmationNo || `CONF-${bk.bookingNumber.slice(-4)}`);
+      setFormServiceDate(bk.travelStartDate);
+      setFormEndDate(bk.travelEndDate);
+    }
     setFormTitle(`${bk.destination} — ${formType} Confirmation`);
-    setFormServiceDate(bk.travelStartDate);
-    setFormEndDate(bk.travelEndDate);
     setFormDetails(`${bk.adults}A${bk.children ? ` + ${bk.children}C` : ""} • ${bk.hotelPreference}`);
   };
 
-  const handleCreateVoucher = (e: React.FormEvent) => {
+  const handleCreateVoucher = async (e: React.FormEvent) => {
     e.preventDefault();
     const bk = bookings.find((b) => b.id === formBookingId);
     if (!bk || !formSupplier.trim()) return;
-    const created = addVoucher({
-      bookingId: bk.id,
-      bookingNumber: bk.bookingNumber,
-      type: formType,
-      customerName: bk.customerName,
-      customerPhone: bk.phone,
-      destination: bk.destination,
-      supplierName: formSupplier.trim(),
-      confirmationNumber: formConfNo.trim() || `ASL-${Date.now().toString().slice(-5)}`,
-      serviceDate: formServiceDate || bk.travelStartDate,
-      endDate: formEndDate || bk.travelEndDate,
-      title: formTitle.trim() || `${formType} Voucher`,
-      details: formDetails.trim(),
-      inclusionsOrMealPlan: formInclusions.trim(),
-      pickupOrCheckInInfo: formPickup.trim(),
-      emergencyContact: settings.company?.phone || "+91 22 4890 7200",
-      specialInstructions: formInstructions.trim(),
-    });
-    toast({
-      title: `Voucher ${created.voucherNumber} generated`,
-      description: `Ready to print/download PDF for ${created.customerName}.`,
-    });
-    setCreateOpen(false);
+    try {
+      const created = await addVoucher({
+        bookingId: bk.id,
+        bookingServiceId: formServiceId || null,
+        hotelId: formHotelId || null,
+        supplierId: formSupplierId || null,
+        bookingNumber: bk.bookingNumber,
+        type: formType,
+        customerName: bk.customerName,
+        customerPhone: bk.phone,
+        destination: bk.destination,
+        supplierName: formSupplier.trim(),
+        confirmationNumber: formConfNo.trim() || `ASL-${Date.now().toString().slice(-5)}`,
+        serviceDate: formServiceDate || bk.travelStartDate,
+        endDate: formEndDate || bk.travelEndDate,
+        title: formTitle.trim() || `${formType} Voucher`,
+        details: formDetails.trim(),
+        inclusionsOrMealPlan: formInclusions.trim(),
+        pickupOrCheckInInfo: formPickup.trim(),
+        emergencyContact: settings.company?.phone || "+91 22 4890 7200",
+        specialInstructions: formInstructions.trim(),
+      });
+      toast({
+        title: `Voucher ${created.voucherNumber} generated`,
+        description: `Ready to print/download PDF for ${created.customerName}.`,
+      });
+      setCreateOpen(false);
+    } catch (error) {
+      toast({
+        title: "Voucher creation failed",
+        description: error instanceof Error ? error.message : "Could not generate voucher.",
+        variant: "destructive",
+      });
+    }
   };
 
   const handlePrintPdf = async (v: Voucher) => {
-    const { exportVoucherPdf } = await import("@/utils/pdfExport");
-    exportVoucherPdf({
-      voucher: v,
-      company: settings.company,
-      terms: settings.documentTemplates?.voucherTerms,
-    });
+    try {
+      await openAuthenticatedPdf(`/vouchers/${v.id}/pdf/`, `ASL-Voucher-${v.voucherNumber}.pdf`);
+    } catch (error) {
+      toast({
+        title: "Voucher PDF failed",
+        description: error instanceof Error ? error.message : "Could not download voucher PDF.",
+        variant: "destructive",
+      });
+    }
   };
 
   const bookingsMissingVouchers = bookings.filter(
@@ -247,12 +367,20 @@ export default function VouchersPage() {
             size="sm"
             variant="outline"
             className="h-8 text-xs border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
-            onClick={() => {
+            onClick={async () => {
               const target = bookingsMissingVouchers[0];
-              generateDefaultVouchersForBooking(target);
-              toast({
-                title: `Generated Hotel & Transport vouchers for #${target.bookingNumber}`,
-              });
+              try {
+                await generateDefaultVouchersForBooking(target);
+                toast({
+                  title: `Generated Hotel & Transport vouchers for #${target.bookingNumber}`,
+                });
+              } catch (err) {
+                toast({
+                  title: "Voucher generation failed",
+                  description: err instanceof Error ? err.message : "Failed to generate vouchers.",
+                  variant: "destructive",
+                });
+              }
             }}
           >
             Auto-Generate for #{bookingsMissingVouchers[0].bookingNumber}
@@ -339,6 +467,11 @@ export default function VouchersPage() {
                       <p className="font-medium text-foreground">{v.supplierName}</p>
                       <p className="text-xs text-muted-foreground max-w-[240px] truncate">
                         {v.title}
+                        {v.hotelDetails?.contactPhone
+                          ? ` • ${v.hotelDetails.contactPhone}`
+                          : v.supplierDetails?.phone
+                            ? ` • ${v.supplierDetails.phone}`
+                            : ""}
                       </p>
                     </td>
                     <td className="px-4 py-3.5 font-mono text-xs text-foreground">
@@ -425,6 +558,60 @@ export default function VouchersPage() {
                   </SelectContent>
                 </Select>
               </div>
+              {bookingServices.length > 0 && (
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label>Booked Service Item (Auto-fills hotel/supplier details)</Label>
+                  <Select value={formServiceId || "manual"} onValueChange={(v) => (v === "manual" ? setFormServiceId("") : applyServiceToForm(v))}>
+                    <SelectTrigger className="bg-background/60 text-xs">
+                      <SelectValue placeholder="Pick a booked service..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="manual">Manual / Custom Service Voucher</SelectItem>
+                      {bookingServices.map((s) => (
+                        <SelectItem key={s.id} value={s.id}>
+                          {s.serviceType}: {s.providerName || s.title} ({s.serviceDate || "TBD"})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label>
+                  {formType === "Hotel" ? "Link Contracted Hotel (Optional)" : "Link Directory Supplier (Optional)"}
+                </Label>
+                {formType === "Hotel" ? (
+                  <EntityCombobox
+                    value={formHotelId}
+                    onValueChange={(v) => {
+                      setFormHotelId(v);
+                      const h = hotels.find((item) => item.id === v);
+                      if (h) {
+                        setFormSupplier(h.name);
+                        setFormSupplierId(h.supplierId || "");
+                        setFormPickup(`Check-in: ${h.checkInTime} hrs | Check-out: ${h.checkOutTime} hrs${h.address ? ` | ${h.address}` : ""}`);
+                      }
+                    }}
+                    options={hotelOptions}
+                    placeholder="Search hotel inventory..."
+                    clearLabel="Custom Hotel / Manual Text"
+                  />
+                ) : (
+                  <EntityCombobox
+                    value={formSupplierId}
+                    onValueChange={(v) => {
+                      setFormSupplierId(v);
+                      const s = suppliers.find((item) => item.id === v);
+                      if (s) setFormSupplier(s.name);
+                    }}
+                    options={supplierOptions}
+                    placeholder="Search supplier directory..."
+                    clearLabel="Custom Supplier / Manual Text"
+                  />
+                )}
+              </div>
+
               <div className="space-y-1.5">
                 <Label>Supplier / Property Name *</Label>
                 <Input value={formSupplier} onChange={(e) => setFormSupplier(e.target.value)} required className="bg-background/60" />
@@ -476,12 +663,20 @@ export default function VouchersPage() {
           if (!open) setConfirmDeleteId(null);
         }}
         title="Delete voucher?"
-        description="Removes this voucher record from LocalStorage."
+        description="Permanently removes this voucher record from the database."
         confirmLabel="Delete Voucher"
-        onConfirm={() => {
+        onConfirm={async () => {
           if (confirmDeleteId) {
-            deleteVoucher(confirmDeleteId);
-            toast({ title: "Voucher removed" });
+            try {
+              await deleteVoucher(confirmDeleteId);
+              toast({ title: "Voucher removed" });
+            } catch (err) {
+              toast({
+                title: "Delete failed",
+                description: err instanceof Error ? err.message : "Could not delete voucher.",
+                variant: "destructive",
+              });
+            }
           }
           setConfirmDeleteId(null);
         }}

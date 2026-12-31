@@ -1,4 +1,4 @@
-export type UserRole = "Admin" | "Sales Manager" | "Sales Executive";
+export type UserRole = "Admin" | "Sales Manager" | "Sales Executive" | "Operations";
 
 export type LeadStatus =
   | "new"
@@ -123,6 +123,22 @@ export interface QuotationCosting {
   markupAmount: number;
   taxPercent: number;
   estimatedProfit: number;
+  transportSupplierId?: string | null;
+  transportVendorName?: string;
+  activitySupplierId?: string | null;
+  activityVendorName?: string;
+}
+
+export interface QuotationRevision {
+  id: string;
+  version: number;
+  statusAtSnapshot: QuotationStatus;
+  customerSnapshot: Record<string, unknown>;
+  tripSnapshot: Record<string, unknown>;
+  pricingSnapshot: Record<string, unknown>;
+  itinerarySnapshot: Record<string, unknown>;
+  createdByName: string;
+  createdAt: string;
 }
 
 export interface Quotation {
@@ -151,10 +167,14 @@ export interface Quotation {
   totalAmount: number;
   costing?: QuotationCosting;
   status: QuotationStatus;
+  currentVersion?: number;
   validUntil: string;
   assignedToId: string | null;
   inclusionsNote: string;
   exclusionsNote?: string;
+  paymentSchedule?: string;
+  terms?: string;
+  revisions?: QuotationRevision[];
   createdAt: string;
 }
 
@@ -184,11 +204,113 @@ export interface BookingOperations {
   opsNotes: string;
 }
 
+export type BookingServiceStatus =
+  | "Pending"
+  | "Requested"
+  | "Confirmed"
+  | "Cancelled"
+  | "Completed";
+
+export interface BookingServiceHotelDetails {
+  id: string;
+  name: string;
+  destination: string;
+  address: string;
+  contactPhone: string;
+  contactEmail: string;
+  checkInTime: string;
+  checkOutTime: string;
+  cancellationPolicy: string;
+}
+
+export interface BookingServiceSupplierDetails {
+  id: string;
+  code: string;
+  name: string;
+  category: SupplierCategory;
+  contactPerson: string;
+  phone: string;
+  email: string;
+  paymentTerms: string;
+}
+
+export interface BookingServiceItem {
+  id: string;
+  bookingId: string;
+  serviceType: "Hotel" | "Transport" | "Activity" | "DMC" | "Airline" | "Other";
+  hotelId: string | null;
+  supplierId: string | null;
+  title: string;
+  providerName: string;
+  providerPhone: string;
+  providerEmail: string;
+  roomType: string;
+  mealPlan: string;
+  roomsOrUnits: number;
+  serviceDate: string | null;
+  endDate: string | null;
+  confirmationNumber: string;
+  status: BookingServiceStatus;
+  quotedCost: number;
+  actualCost: number;
+  dueDate: string | null;
+  notes: string;
+  sortOrder: number;
+  hotelDetails?: BookingServiceHotelDetails | null;
+  supplierDetails?: BookingServiceSupplierDetails | null;
+  voucherCount?: number;
+  payableStatus?: {
+    id: string;
+    payableNumber: string;
+    status: SupplierPayableStatus;
+    balanceDue: string;
+  } | null;
+}
+
+export type SupplierPayableStatus = "Pending" | "Partial" | "Paid" | "Overdue";
+
+export interface SupplierPaymentRecord {
+  id: string;
+  voucherRef: string;
+  amount: number;
+  date: string;
+  method: PaymentMethod;
+  reference: string;
+  recordedBy: string;
+  notes: string;
+}
+
+export interface SupplierPayable {
+  id: string;
+  payableNumber: string;
+  bookingId: string;
+  bookingNumber: string;
+  customerName: string;
+  destination: string;
+  bookingServiceId: string | null;
+  supplierId: string | null;
+  hotelId: string | null;
+  vendorName: string;
+  category: string;
+  quotedAmount: number;
+  payableAmount: number;
+  paidAmount: number;
+  balanceDue: number;
+  varianceAmount: number;
+  dueDate: string | null;
+  paymentTerms: string;
+  status: SupplierPayableStatus;
+  notes: string;
+  payments: SupplierPaymentRecord[];
+  createdAt: string;
+}
+
 export interface Booking {
   id: string;
   bookingNumber: string;
   leadId: string | null;
   quotationId: string | null;
+  quotationVersion?: number | null;
   customerId?: string | null;
   customerName: string;
   phone: string;
@@ -211,7 +333,9 @@ export interface Booking {
   assignedToId: string | null;
   opsAssigneeId?: string | null;
   operations?: BookingOperations;
+  services?: BookingServiceItem[];
   specialRequests: string;
+  completedAt?: string | null;
   createdAt: string;
 }
 
@@ -417,10 +541,15 @@ export interface ItineraryDay {
   dayNumber: number;
   title: string;
   destination: string;
+  hotelRefId?: string | null;
   hotelName: string;
   roomType: string;
   mealPlan: string;
+  b2bRate?: number | null;
+  roomsCount?: number;
   transfers: string;
+  timings?: string;
+  description?: string;
   sightseeing: string[];
   activities: string[];
   notes: string;
@@ -441,6 +570,8 @@ export interface Itinerary {
   adults: number;
   children: number;
   highlights: string[];
+  notes?: string;
+  revision?: number;
   days: ItineraryDay[];
   aiPromptSummary: string;
   isAiGenerated: boolean;
@@ -472,11 +603,16 @@ export interface HotelRoomRate {
   mealPlan: "EPAI" | "CP" | "MAP" | "AP";
   b2bRate: number;
   rackRate: number;
+  seasonName?: string;
+  validFrom?: string;
+  validTo?: string;
 }
 
 export interface HotelProperty {
   id: string;
   supplierId: string | null;
+  supplierName?: string;
+  supplierDetails?: BookingServiceSupplierDetails | null;
   name: string;
   destination: string;
   starCategory: HotelPreference;
@@ -497,6 +633,9 @@ export interface Voucher {
   id: string;
   voucherNumber: string;
   bookingId: string;
+  bookingServiceId?: string | null;
+  hotelId?: string | null;
+  supplierId?: string | null;
   bookingNumber: string;
   type: VoucherType;
   customerName: string;
@@ -512,6 +651,22 @@ export interface Voucher {
   pickupOrCheckInInfo: string;
   emergencyContact: string;
   specialInstructions: string;
+  hotelDetails?: {
+    id: string;
+    name: string;
+    address: string;
+    contactPhone: string;
+    contactEmail: string;
+    checkInTime: string;
+    checkOutTime: string;
+  } | null;
+  supplierDetails?: {
+    id: string;
+    name: string;
+    contactPerson: string;
+    phone: string;
+    email: string;
+  } | null;
   issuedBy: string;
   issuedAt: string;
 }

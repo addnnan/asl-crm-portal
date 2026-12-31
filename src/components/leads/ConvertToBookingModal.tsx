@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle2, Hotel } from "lucide-react";
 import { BookingStatus, HotelPreference, Lead, Quotation, TripType } from "@/types/crm";
 import { useCrm } from "@/context/CrmContext";
 import { HOTEL_PREFERENCES, TRIP_TYPES, formatCurrency } from "@/utils/crmHelpers";
@@ -25,6 +25,8 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { DatePicker } from "@/components/common/DatePickers";
+import { EntityCombobox } from "@/components/common/EntityCombobox";
+import { Badge } from "@/components/ui/badge";
 
 interface ConvertToBookingModalProps {
   open: boolean;
@@ -39,9 +41,20 @@ export function ConvertToBookingModal({
   lead,
   quotation,
 }: ConvertToBookingModalProps) {
-  const { leads, packages, teamMembers, settings, getPackageById, convertToBooking } = useCrm();
+  const {
+    leads,
+    leadOptions,
+    packages,
+    hotels,
+    itineraries,
+    teamMembers,
+    settings,
+    getPackageById,
+    convertToBooking,
+  } = useCrm();
   const { toast } = useToast();
   const navigate = useNavigate();
+  const [submitting, setSubmitting] = useState(false);
 
   const sourceLead = lead || (quotation ? leads.find((l) => l.id === quotation.leadId) : undefined);
 
@@ -58,12 +71,57 @@ export function ConvertToBookingModal({
   const [children, setChildren] = useState("0");
   const [tripType, setTripType] = useState<TripType>("Family");
   const [hotelPreference, setHotelPreference] = useState<HotelPreference>("4-Star");
+  const [hotelId, setHotelId] = useState("");
   const [hotelName, setHotelName] = useState("");
   const [totalAmount, setTotalAmount] = useState("100000");
   const [paidAmount, setPaidAmount] = useState("50000");
   const [bookingStatus, setBookingStatus] = useState<BookingStatus>("Confirmed");
   const [assignedToId, setAssignedToId] = useState("unassigned");
+  const [opsAssigneeId, setOpsAssigneeId] = useState("unassigned");
   const [specialRequests, setSpecialRequests] = useState("");
+
+  const hotelOptions = useMemo(
+    () =>
+      hotels
+        .filter((h) => h.active)
+        .map((h) => ({
+          value: h.id,
+          label: h.name,
+          badge: h.starCategory,
+          sublabel: `${h.destination} • ${h.roomRates?.[0]?.roomType || "Standard"}`,
+        })),
+    [hotels],
+  );
+
+  const carriedStays = useMemo(() => {
+    if (!quotation) return [] as { name: string; roomType: string; mealPlan: string }[];
+    const revDays = (quotation.revisions?.[0]?.itinerarySnapshot?.days as
+      | Array<Record<string, unknown>>
+      | undefined) || [];
+    const itin = quotation.itineraryId
+      ? itineraries.find((i) => i.id === quotation.itineraryId)
+      : undefined;
+    const rawDays: Array<Record<string, unknown>> =
+      revDays.length > 0
+        ? revDays
+        : (itin?.days as unknown as Array<Record<string, unknown>>) || [];
+    const seen = new Set<string>();
+    const out: { name: string; roomType: string; mealPlan: string }[] = [];
+    rawDays.forEach((d) => {
+      const hName = String(d.hotelName || "").trim();
+      if (!hName) return;
+      const key = `${hName.toLowerCase()}|${String(d.roomType || "")}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push({
+          name: hName,
+          roomType: String(d.roomType || "Deluxe Room"),
+          mealPlan: String(d.mealPlan || "MAP"),
+        });
+      }
+    });
+    return out;
+  }, [quotation, itineraries]);
 
   useEffect(() => {
     if (!open) return;
@@ -97,48 +155,71 @@ export function ConvertToBookingModal({
     setChildren(String(quotation?.children ?? sourceLead?.children ?? 0));
     setTripType(quotation?.tripType || sourceLead?.tripType || "Family");
     setHotelPreference(quotation?.hotelPreference || sourceLead?.hotelPreference || "4-Star");
-    setHotelName("");
+    const revDays = (quotation?.revisions?.[0]?.itinerarySnapshot?.days as
+      | Array<Record<string, unknown>>
+      | undefined) || [];
+    const itin = quotation?.itineraryId
+      ? itineraries.find((i) => i.id === quotation.itineraryId)
+      : undefined;
+    const firstDay = revDays[0] || (itin?.days?.[0] as unknown as Record<string, unknown> | undefined);
+    setHotelId(firstDay?.hotelRefId ? String(firstDay.hotelRefId) : "");
+    setHotelName(firstDay?.hotelName ? String(firstDay.hotelName) : "");
     setTotalAmount(String(total));
     setPaidAmount(String(Math.round(total * 0.5)));
     setBookingStatus("Confirmed");
     setAssignedToId(quotation?.assignedToId || sourceLead?.assignedToId || "unassigned");
+    setOpsAssigneeId(leadOptions.opsAssignees[0]?.id || "unassigned");
     setSpecialRequests(quotation?.inclusionsNote || "");
   }, [open, lead, quotation]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!customerName.trim() || !destination.trim()) return;
 
-    const booking = convertToBooking({
-      leadId: sourceLead?.id || null,
-      quotationId: quotation?.id || null,
-      customerName: customerName.trim(),
-      phone: phone.trim(),
-      whatsapp: whatsapp.trim() || phone.trim(),
-      email: email.trim(),
-      destination: destination.trim(),
-      departureCity: departureCity.trim(),
-      packageTitle: packageTitle.trim() || `${destination} Holiday Package`,
-      travelStartDate,
-      travelEndDate,
-      adults: Math.max(1, Number(adults) || 2),
-      children: Math.max(0, Number(children) || 0),
-      tripType,
-      hotelPreference,
-      hotelName: hotelName.trim() || `${hotelPreference} Partner Property`,
-      totalAmount: Math.max(0, Number(totalAmount) || 0),
-      paidAmount: Math.max(0, Number(paidAmount) || 0),
-      bookingStatus,
-      assignedToId: assignedToId === "unassigned" ? null : assignedToId,
-      specialRequests: specialRequests.trim(),
-    });
+    setSubmitting(true);
+    try {
+      const booking = await convertToBooking({
+        leadId: sourceLead?.id || null,
+        quotationId: quotation?.id || null,
+        customerId: quotation?.customerId || sourceLead?.customerId || null,
+        customerName: customerName.trim(),
+        phone: phone.trim(),
+        whatsapp: whatsapp.trim() || phone.trim(),
+        email: email.trim(),
+        destination: destination.trim(),
+        departureCity: departureCity.trim(),
+        packageTitle: packageTitle.trim() || `${destination} Holiday Package`,
+        travelStartDate,
+        travelEndDate,
+        adults: Math.max(1, Number(adults) || 2),
+        children: Math.max(0, Number(children) || 0),
+        tripType,
+        hotelPreference,
+        hotelId: hotelId || null,
+        hotelName: hotelName.trim() || (carriedStays[0]?.name || `${hotelPreference} Partner Property`),
+        totalAmount: Math.max(0, Number(totalAmount) || 0),
+        paidAmount: Math.max(0, Number(paidAmount) || 0),
+        bookingStatus,
+        assignedToId: assignedToId === "unassigned" ? null : assignedToId,
+        opsAssigneeId: opsAssigneeId === "unassigned" ? null : opsAssigneeId,
+        specialRequests: specialRequests.trim(),
+      });
 
-    toast({
-      title: `Booking ${booking.bookingNumber} created!`,
-      description: `${booking.customerName} (${booking.destination}) converted to confirmed booking.`,
-    });
-    onOpenChange(false);
-    navigate("/bookings");
+      toast({
+        title: `Booking ${booking.bookingNumber} confirmed!`,
+        description: `${booking.customerName} (${booking.destination}) converted to confirmed booking.`,
+      });
+      onOpenChange(false);
+      navigate("/bookings");
+    } catch (error) {
+      toast({
+        title: "Booking creation failed",
+        description: error instanceof Error ? error.message : "Could not create booking.",
+        variant: "destructive",
+      });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -305,14 +386,43 @@ export function ConvertToBookingModal({
               </Select>
             </div>
 
-            <div className="space-y-1.5">
-              <Label>Confirmed Hotel / Resort Name</Label>
-              <Input
-                value={hotelName}
-                onChange={(e) => setHotelName(e.target.value)}
-                placeholder="e.g., The Khyber Resort / Vivanta Dal View"
-                className="bg-background/60"
+            <div className="space-y-1.5 sm:col-span-2">
+              <Label>Primary Contracted Hotel (Carried forward if linked)</Label>
+              <EntityCombobox
+                value={hotelId}
+                onValueChange={(v) => {
+                  setHotelId(v);
+                  const matched = hotels.find((h) => h.id === v);
+                  if (matched) setHotelName(matched.name);
+                }}
+                options={hotelOptions}
+                placeholder={
+                  carriedStays.length > 0
+                    ? `Carry forward ${carriedStays.map((s) => s.name).join(" + ")}`
+                    : "Select contracted hotel..."
+                }
+                searchPlaceholder="Search hotel by name or destination..."
+                clearLabel="Carry forward quotation stays / custom name"
               />
+              {carriedStays.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-emerald-700 dark:text-emerald-300">
+                  <Hotel className="w-3.5 h-3.5 shrink-0" />
+                  <span>Auto-carried into booking services:</span>
+                  {carriedStays.map((st, idx) => (
+                    <Badge key={idx} variant="outline" className="text-[10px] border-emerald-500/30">
+                      {st.name} ({st.roomType})
+                    </Badge>
+                  ))}
+                </div>
+              )}
+              {!hotelId && carriedStays.length === 0 && (
+                <Input
+                  value={hotelName}
+                  onChange={(e) => setHotelName(e.target.value)}
+                  placeholder="Or type hotel name if not in inventory..."
+                  className="bg-background/60 mt-1.5"
+                />
+              )}
             </div>
 
             <div className="space-y-1.5">
@@ -380,6 +490,25 @@ export function ConvertToBookingModal({
               </Select>
             </div>
 
+            <div className="space-y-1.5">
+              <Label>Operations Coordinator</Label>
+              <Select value={opsAssigneeId} onValueChange={setOpsAssigneeId}>
+                <SelectTrigger className="bg-background/60">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="unassigned">Auto / Unassigned</SelectItem>
+                  {teamMembers
+                    .filter((m) => m.active)
+                    .map((m) => (
+                      <SelectItem key={m.id} value={m.id}>
+                        {m.name} ({m.role})
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
+            </div>
+
             <div className="space-y-1.5 sm:col-span-2">
               <Label>Special Requests / Voucher Notes</Label>
               <Textarea
@@ -395,8 +524,8 @@ export function ConvertToBookingModal({
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" className="bg-emerald-600 hover:bg-emerald-500 text-white">
-              Confirm & Create Booking
+            <Button type="submit" disabled={submitting} className="bg-emerald-600 hover:bg-emerald-500 text-white">
+              {submitting ? "Creating..." : "Confirm & Create Booking"}
             </Button>
           </DialogFooter>
         </form>
