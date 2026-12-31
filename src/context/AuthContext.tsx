@@ -1,6 +1,6 @@
-import React, { createContext, useContext, useState } from "react";
+import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { User, UserRole } from "@/types/crm";
-import { INITIAL_TEAM_MEMBERS } from "@/data/mockUsers";
+import { ApiUser, loginRequest, logoutRequest, restoreSession, setAccessToken, setSessionUserHandler } from "@/api/client";
 import { loadFromStorage, removeFromStorage, saveToStorage, STORAGE_KEYS } from "@/utils/storage";
 
 export type Permission =
@@ -20,126 +20,112 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "assign_leads",
     "export_reports",
   ],
-  "Sales Manager": [
-    "manage_campaigns",
-    "assign_leads",
-    "export_reports",
-  ],
+  "Sales Manager": ["manage_campaigns", "assign_leads", "export_reports"],
   "Sales Executive": [],
 };
 
 interface AuthContextValue {
   user: User | null;
   isAuthenticated: boolean;
+  isInitializing: boolean;
+  initializationError: string;
   rememberedEmail: string;
   login: (
     email: string,
     password: string,
     rememberMe: boolean,
-  ) => { success: boolean; error?: string; user?: User };
-  switchRoleDemo: (role: UserRole) => void;
-  logout: () => void;
+  ) => Promise<{ success: boolean; error?: string; user?: User }>;
+  logout: () => Promise<void>;
   updateCurrentUser: (updates: Partial<User>) => void;
   hasPermission: (permission: Permission) => boolean;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function mapApiUser(user: ApiUser): User {
+  return {
+    ...user,
+    monthlyTarget: Number(user.monthlyTarget),
+  };
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : "The request could not be completed.";
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(() =>
-    loadFromStorage<User | null>(STORAGE_KEYS.AUTH_USER, null),
-  );
+  const [user, setUser] = useState<User | null>(null);
+  const [isInitializing, setIsInitializing] = useState(true);
+  const [initializationError, setInitializationError] = useState("");
   const [rememberedEmail, setRememberedEmail] = useState<string>(() =>
-    loadFromStorage<string>(STORAGE_KEYS.REMEMBER_EMAIL, "admin@clearsightcrm.com"),
+    loadFromStorage<string>(STORAGE_KEYS.REMEMBER_EMAIL, ""),
   );
 
-  const login = (email: string, password: string, rememberMe: boolean) => {
-    const team = loadFromStorage<User[]>(STORAGE_KEYS.TEAM, INITIAL_TEAM_MEMBERS);
-    const normalizedEmail = email.trim().toLowerCase();
-    const matched = team.find(
-      (u) => u.email.toLowerCase() === normalizedEmail && (u.password || "Exec@123") === password,
-    );
+  useEffect(() => {
+    setSessionUserHandler((nextUser) => setUser(nextUser ? mapApiUser(nextUser) : null));
+    restoreSession()
+      .then((session) => setUser(session ? mapApiUser(session.user) : null))
+      .catch((error: unknown) =>
+        setInitializationError(error instanceof Error ? error.message : "Unable to restore session."),
+      )
+      .finally(() => setIsInitializing(false));
+    return () => setSessionUserHandler(() => undefined);
+  }, []);
 
-    if (!matched) {
-      return {
-        success: false,
-        error: "Invalid email or password. Try one of the demo credentials below.",
-      };
+  const login = async (email: string, password: string, rememberMe: boolean) => {
+    try {
+      const session = await loginRequest(email, password);
+      const safeUser = mapApiUser(session.user);
+      setUser(safeUser);
+      if (rememberMe) {
+        setRememberedEmail(email.trim());
+        saveToStorage(STORAGE_KEYS.REMEMBER_EMAIL, email.trim());
+      } else {
+        setRememberedEmail("");
+        removeFromStorage(STORAGE_KEYS.REMEMBER_EMAIL);
+      }
+      return { success: true, user: safeUser };
+    } catch (error) {
+      return { success: false, error: errorMessage(error) };
     }
-
-    if (!matched.active) {
-      return {
-        success: false,
-        error: "This account is currently inactive. Contact an Admin to reactivate it.",
-      };
-    }
-
-    const safeUser: User = { ...matched };
-    delete safeUser.password;
-
-    setUser(safeUser);
-    saveToStorage(STORAGE_KEYS.AUTH_USER, safeUser);
-
-    if (rememberMe) {
-      setRememberedEmail(matched.email);
-      saveToStorage(STORAGE_KEYS.REMEMBER_EMAIL, matched.email);
-    } else {
-      setRememberedEmail("");
-      removeFromStorage(STORAGE_KEYS.REMEMBER_EMAIL);
-    }
-
-    return { success: true, user: safeUser };
   };
 
-  const switchRoleDemo = (role: UserRole) => {
-    const team = loadFromStorage<User[]>(STORAGE_KEYS.TEAM, INITIAL_TEAM_MEMBERS);
-    const matched = team.find((u) => u.role === role && u.active);
-    if (!matched) return;
-    const safeUser: User = { ...matched };
-    delete safeUser.password;
-    setUser(safeUser);
-    saveToStorage(STORAGE_KEYS.AUTH_USER, safeUser);
-  };
-
-  const logout = () => {
-    setUser(null);
-    removeFromStorage(STORAGE_KEYS.AUTH_USER);
+  const logout = async () => {
+    try {
+      await logoutRequest();
+    } finally {
+      setAccessToken(null);
+      setUser(null);
+    }
   };
 
   const updateCurrentUser = (updates: Partial<User>) => {
-    setUser((prev) => {
-      if (!prev) return prev;
-      const next = { ...prev, ...updates };
-      saveToStorage(STORAGE_KEYS.AUTH_USER, next);
-      return next;
-    });
+    setUser((previous) => previous ? { ...previous, ...updates } : previous);
   };
 
-  const hasPermission = (permission: Permission) => {
-    if (!user) return false;
-    return ROLE_PERMISSIONS[user.role].includes(permission);
-  };
+  const hasPermission = (permission: Permission) =>
+    user ? ROLE_PERMISSIONS[user.role].includes(permission) : false;
 
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        isAuthenticated: Boolean(user),
-        rememberedEmail,
-        login,
-        switchRoleDemo,
-        logout,
-        updateCurrentUser,
-        hasPermission,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const value = useMemo(
+    () => ({
+      user,
+      isAuthenticated: Boolean(user),
+      isInitializing,
+      initializationError,
+      rememberedEmail,
+      login,
+      logout,
+      updateCurrentUser,
+      hasPermission,
+    }),
+    [user, isInitializing, initializationError, rememberedEmail],
   );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {
-  const ctx = useContext(AuthContext);
-  if (!ctx) throw new Error("useAuth must be used inside AuthProvider");
-  return ctx;
+  const context = useContext(AuthContext);
+  if (!context) throw new Error("useAuth must be used inside AuthProvider");
+  return context;
 }

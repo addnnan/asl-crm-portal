@@ -394,14 +394,12 @@ export default function HowItWorksPage() {
                     <CardDescription>{selectedRole.tagline}</CardDescription>
                   </div>
 
-                  {selectedRole.loginEmail && (
-                    <div className="px-3.5 py-2 rounded-xl bg-background/60 border border-border/60 text-xs font-mono">
-                      <span className="text-muted-foreground block">Demo Login:</span>
-                      <span className="text-foreground">
-                        {selectedRole.loginEmail} / {selectedRole.loginPassword}
-                      </span>
-                    </div>
-                  )}
+                  <div className="px-3.5 py-2 rounded-xl bg-background/60 border border-border/60 text-xs">
+                    <span className="text-muted-foreground block">Account setup:</span>
+                    <span className="text-foreground">
+                      Use an active CRM account created in Django Admin.
+                    </span>
+                  </div>
                 </div>
               </CardHeader>
 

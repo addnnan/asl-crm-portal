@@ -1,8 +1,8 @@
 # ClearSight Travel CRM — Tour & Travel Agency Lead & Booking Management System
 
-ClearSight Travel CRM is a **frontend-only React application** tailored for a **Tour & Travel Agency** to manage holiday enquiries, customer conversations, tour packages, quotations, follow-up tasks, and confirmed bookings from one centralized workspace.
+ClearSight Travel CRM is a React application for a tour and travel agency. Authentication and the lead workflow use the Django REST API; other CRM modules are still prototype features.
 
-> **Important Note:** This project runs 100% in the browser using React, structured mock data, and browser `localStorage`. There is **no backend server, database, or live external API connection**—Facebook Lead Ads and WhatsApp Business integrations are UI placeholders and local simulations.
+> **Integration status:** Leads, lead options, login, and session refresh use Django under `/api/v1/`. Packages, quotations, bookings, tasks, inbox, campaigns, team, reports, and settings remain mock/localStorage-backed. Meta integrations are UI placeholders.
 
 ---
 
@@ -16,7 +16,7 @@ ClearSight Travel CRM is a **frontend-only React application** tailored for a **
 6. [Role-Based Workflow](#6-role-based-workflow)
 7. [Application Modules](#7-application-modules)
 8. [Data Management & Limitations](#8-data-management--limitations)
-9. [Demo Login Credentials](#9-demo-login-credentials)
+9. [Authentication](#9-authentication)
 10. [Future Improvements](#10-future-improvements)
 
 ---
@@ -31,7 +31,7 @@ Travel agencies receive enquiries from multiple channels—Facebook Lead Ads, Wh
 - **8-Stage Visual Sales Pipeline:** Drag-and-drop Kanban board (`New Enquiry` → `Contacted` → `Interested` → `Qualified` → `Quote Sent` → `Negotiation` → `Booked` → `Lost`) with quick side-drawer inspection.
 - **Tour Packages, Quotations & Bookings:** Manage curated domestic and international packages, create itemized travel quotes, and convert enquiries or accepted quotes into confirmed bookings while carrying forward all customer and travel details.
 - **Simulated Omnichannel Inbox:** Local frontend simulation of WhatsApp Business and Facebook Messenger conversations with unread counters, quick replies, and traveler context.
-- **Role-Based Access Simulation:** Predefined `Admin`, `Sales Manager`, and `Sales Executive` roles with permission-aware UI controls and a navbar role switcher for testing.
+- **Role-Based Access:** Django enforces organization and role permissions for the live lead API. UI permissions for mock-backed modules are not security controls.
 - **Dark & Light Mode + Responsive Sidebar:** Persistent Dark/Light theme toggle and a configurable sidebar (`Full Width` or `Compact` icons-only mode with smooth hover expansion).
 - **Skeleton Loaders, Search, Filters, Sorting, Pagination & CSV Export:** Built across tables and dashboards for a production-like SaaS UX.
 
@@ -47,7 +47,7 @@ Travel agencies receive enquiries from multiple channels—Facebook Lead Ads, Wh
 | **Charts** | Recharts (`2.15.2`) |
 | **Forms & Validation** | React Hook Form (`7.55.0`), Zod (`3.24.2`), `@hookform/resolvers` |
 | **Icons & Dates** | Lucide React (`0.453.0`), `date-fns` (`3.6.0`) |
-| **Persistence** | Browser `localStorage` |
+| **Persistence** | Django API for authentication and leads; browser `localStorage` for prototype modules and preferences |
 
 ---
 
@@ -58,22 +58,24 @@ Travel agencies receive enquiries from multiple channels—Facebook Lead Ads, Wh
 - **npm** `v9+` (tested with npm `11.19.1`)
 
 ### Environment Configuration
-No `.env` file, database server, or API keys are required because all data is mocked and persisted locally in `localStorage`.
+The live login and lead workflow require the Django backend. Copy `.env.example` to `.env.local` and set `VITE_API_BASE_URL` to the backend origin. For local development, use `http://localhost:8000`. `.env.local` is ignored by Git; do not commit credentials.
 
 ### Installation & Running Locally
 
-1. **Clone the repository** and navigate to the project directory:
-   ```bash
-   git clone <your-repository-url>
-   cd Case-Flow-Manager
-   ```
+1. **Start the backend** by following its README. Create an organization and an active CRM user with a Consultant profile in Django Admin.
 
-2. **Install dependencies:**
+2. **Configure the API URL** from the frontend project directory:
+   ```powershell
+   Copy-Item .env.example .env.local
+   ```
+   Confirm `.env.local` contains `VITE_API_BASE_URL=http://localhost:8000`.
+
+3. **Install frontend dependencies:**
    ```bash
    npm install
    ```
 
-3. **Start the development server:**
+4. **Start the development server:**
    ```bash
    npm run dev
    ```
@@ -96,7 +98,7 @@ No `.env` file, database server, or API keys are required because all data is mo
 ```text
 Case-Flow-Manager/
 ├── index.html                        # HTML entry point + pre-paint theme loader script
-├── package.json                      # Frontend-only dependencies and Vite scripts
+├── package.json                      # Frontend dependencies and Vite scripts
 ├── tailwind.config.ts                # Tailwind theme tokens, darkMode: "class", custom colors
 ├── tsconfig.json                     # TypeScript configuration (@/* path alias -> ./src/*)
 ├── vite.config.ts                    # Vite config (port 5173, @ alias, dist output)
@@ -113,8 +115,8 @@ Case-Flow-Manager/
     │   └── crmHelpers.ts             # Pipeline stages, destinations, currency/pax formatters, CSV exporter
     ├── context/
     │   ├── ThemeContext.tsx          # Dark/Light theme & Full/Compact sidebar mode state + persistence
-    │   ├── AuthContext.tsx           # Mock authentication, Remember Me, role permissions, demo role switcher
-    │   └── CrmContext.tsx            # Centralized CRM state & actions (leads, packages, quotes, bookings, tasks, inbox)
+    │   ├── AuthContext.tsx           # Django JWT authentication and UI role permissions
+    │   └── CrmContext.tsx            # API-backed lead workflow; other modules remain local prototype state
     ├── hooks/
     │   ├── useSimulatedLoading.ts    # Simulated loading delay hook to demonstrate skeleton states
     │   ├── use-mobile.tsx            # Mobile viewport breakpoint hook
@@ -127,7 +129,7 @@ Case-Flow-Manager/
     │   ├── mockTasks.ts              # 18 follow-up tasks (overdue, upcoming, completed)
     │   ├── mockCampaigns.ts          # 8 Facebook, WhatsApp, Website, and Manual marketing campaigns
     │   ├── mockConversations.ts      # 8 simulated WhatsApp & Facebook Messenger conversation threads
-    │   ├── mockUsers.ts              # Predefined demo login credentials & 7 team members
+    │   ├── mockUsers.ts              # Legacy prototype team data; not used for API login
     │   └── mockSettings.ts           # Default workspace settings, currency (INR), stages, & integration placeholders
     ├── components/
     │   ├── common/                   # ConfirmDialog, DataPagination, EmptyState, Skeletons, StatusBadge
@@ -144,7 +146,7 @@ Case-Flow-Manager/
 
 ## 4. User Roles & Permissions
 
-ClearSight Travel CRM simulates frontend Role-Based Access Control (RBAC) in [`src/context/AuthContext.tsx`](src/context/AuthContext.tsx) and documents it in the **Settings → Team Roles** matrix.
+Django enforces organization and role permissions for API-backed lead operations. The UI permission matrix still describes prototype-only modules; it is not a security boundary for those modules.
 
 | Capability | Admin | Sales Manager | Sales Executive |
 | :--- | :---: | :---: | :---: |
@@ -158,7 +160,7 @@ ClearSight Travel CRM simulates frontend Role-Based Access Control (RBAC) in [`s
 | Add / Edit / Deactivate Team Members (`manage_team`) | Yes | No | No |
 | General CRM & System Settings (`manage_settings_system`) | Yes | No | No |
 
-> **Demo Role Switcher:** Authenticated users can also preview any of the three roles at any time using **Profile Dropdown → Simulate Role** in the top navigation bar.
+> Manage account roles in Django Admin. The frontend does not provide a role switcher for API-backed lead access.
 
 ---
 
@@ -235,49 +237,24 @@ On first launch, the application seeds:
 - **8** WhatsApp/Messenger conversations (`src/data/mockConversations.ts`)
 - **7** team members (`6` active, `1` inactive in `src/data/mockUsers.ts`)
 
-### LocalStorage Persistence
-All changes persist automatically in the browser under these keys:
-- `clearsight_travel_crm_v1_auth_user` & `clearsight_travel_crm_v1_remember_email`
-- `clearsight_travel_crm_v1_leads`
-- `clearsight_travel_crm_v1_packages`
-- `clearsight_travel_crm_v1_quotations`
-- `clearsight_travel_crm_v1_bookings`
-- `clearsight_travel_crm_v1_tasks`
-- `clearsight_travel_crm_v1_campaigns`
-- `clearsight_travel_crm_v1_conversations`
-- `clearsight_travel_crm_v1_team`
-- `clearsight_travel_crm_v1_settings`
-- `clearsight_travel_crm_v1_theme` (`"dark"` | `"light"`)
-- `clearsight_travel_crm_v1_sidebar_mode` (`"expanded"` | `"compact"`)
+### LocalStorage and API data
+Lead records and authentication are not read from or written to localStorage. The access token stays in memory and the refresh token is an HttpOnly cookie. Mock-backed CRM modules and UI preferences persist in the browser; clearing site data resets those prototype changes.
 
-You can restore the initial seed dataset at any time via **Settings → Reset Demo Data**.
-
-### Frontend-Only Limitations
-- Data is stored per-browser in `localStorage`; clearing browser storage resets changes and data is not shared across devices.
-- Facebook Lead Ads, Facebook Messenger, WhatsApp Business API, Forgot Password emails, and task reminders are **UI simulations only**—no external webhooks, messages, or emails are actually sent.
-- Authentication is simulated on the client for prototype demonstration and should not be used as production security without a real backend.
+### Mock-backed features
+- Packages, quotations, bookings, payments, tasks, inbox, campaigns, team administration, dashboards/reports, and CRM settings are still local prototype data; they are not synchronized with Django.
+- Facebook Lead Ads, Messenger, WhatsApp messaging, password recovery, and task reminders are UI simulations only.
 
 ---
 
-## 9. Demo Login Credentials
+## 9. Authentication
 
-These predefined accounts are configured in [`src/data/mockUsers.ts`](src/data/mockUsers.ts):
-
-| Role | Name | Email | Password | Status |
-| :--- | :--- | :--- | :--- | :--- |
-| **Admin** | Elena Vance | `admin@clearsightcrm.com` | `Admin@123` | Active |
-| **Sales Manager** | Marcus Holloway | `manager@clearsightcrm.com` | `Manager@123` | Active |
-| **Sales Executive** | Priya Nair | `exec@clearsightcrm.com` | `Exec@123` | Active |
-| **Sales Executive** | Devon Brooks | `devon.brooks@clearsightcrm.com` | `Exec@123` | Active |
-| **Sales Executive** | Sofia Alvarez | `sofia.alvarez@clearsightcrm.com` | `Exec@123` | Active |
-| **Sales Executive** | Liam O'Connor | `liam.oconnor@clearsightcrm.com` | `Exec@123` | Active |
-| **Sales Executive** | Hannah Park | `hannah.park@clearsightcrm.com` | `Exec@123` | Inactive (login blocked) |
+There are no frontend demo accounts. Create a Django user with a unique email and an active Consultant profile linked to an organization in Django Admin, then sign in with that account. The frontend does not fall back to mock leads when the API is unavailable.
 
 ---
 
 ## 10. Future Improvements
 
-- **Backend & Database Implementation:** Connect the React frontend to a REST/GraphQL API (Node.js/Express or FastAPI) backed by PostgreSQL with JWT/session authentication and server-enforced RBAC.
+- **Complete backend integration:** Connect the remaining CRM modules to the Django REST API and PostgreSQL with server-enforced permissions.
 - **Meta Facebook Lead Ads Webhook:** Subscribe to Meta Graph API `leadgen` webhooks to ingest real-time Facebook Lead Form submissions directly into the Enquiries Queue.
 - **WhatsApp Business Cloud API & Messenger Integration:** Replace simulated inbox threads with live two-way messaging, template messages, and delivery receipts via Meta Cloud APIs.
 - **PDF Quotation & Hotel Voucher Generation:** Generate downloadable branded PDF itineraries, itemized quotes, and hotel/flight vouchers for confirmed bookings.
