@@ -291,11 +291,19 @@ export default function TasksPage() {
                     <tr key={task.id} className="hover:bg-muted/20 transition-colors">
                       <td className="px-4 py-3.5">
                         <button
-                          onClick={() => {
-                            toggleTaskComplete(task.id);
-                            toast({
-                              title: task.completed ? "Task reopened" : "Task completed",
-                            });
+                          onClick={async () => {
+                            try {
+                              await toggleTaskComplete(task.id);
+                              toast({
+                                title: task.completed ? "Task reopened" : "Task completed",
+                              });
+                            } catch (error) {
+                              toast({
+                                title: "Task update failed",
+                                description: error instanceof Error ? error.message : "Could not update task.",
+                                variant: "destructive",
+                              });
+                            }
                           }}
                           className={`w-5 h-5 rounded border flex items-center justify-center transition-colors ${
                             task.completed
@@ -421,12 +429,20 @@ export default function TasksPage() {
           if (!open) setConfirmDeleteId(null);
         }}
         title="Delete follow-up task?"
-        description="This permanently removes this task from your LocalStorage task list."
+        description="This permanently removes this task from the database."
         confirmLabel="Delete Task"
-        onConfirm={() => {
+        onConfirm={async () => {
           if (confirmDeleteId) {
-            deleteTask(confirmDeleteId);
-            toast({ title: "Task deleted" });
+            try {
+              await deleteTask(confirmDeleteId);
+              toast({ title: "Task deleted" });
+            } catch (error) {
+              toast({
+                title: "Task deletion failed",
+                description: error instanceof Error ? error.message : "Could not delete task.",
+                variant: "destructive",
+              });
+            }
           }
           setConfirmDeleteId(null);
         }}

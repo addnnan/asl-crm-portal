@@ -1,10 +1,12 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
   ActivityType,
   AuditLogEntityType,
   AuditLogEntry,
   Booking,
   BookingOperations,
+  BookingServiceItem,
+  BookingServiceStatus,
   BookingStatus,
   Campaign,
   Conversation,
@@ -26,60 +28,71 @@ import {
   QuotationCosting,
   QuotationStatus,
   Supplier,
+  SupplierPayable,
+  SupplierPaymentRecord,
   Task,
   TourPackage,
   TripType,
   User,
+  UserRole,
   Voucher,
   WhatsAppConsentStatus,
   WhatsAppReminder,
   WhatsAppTemplate,
 } from "@/types/crm";
-import { INITIAL_CUSTOMERS } from "@/data/mockCustomers";
-import { INITIAL_ITINERARIES } from "@/data/mockItineraries";
-import { INITIAL_HOTELS, INITIAL_SUPPLIERS } from "@/data/mockSuppliers";
-import { INITIAL_PACKAGES } from "@/data/mockPackages";
-import { INITIAL_QUOTATIONS } from "@/data/mockQuotations";
-import { INITIAL_BOOKINGS } from "@/data/mockBookings";
 import {
-  INITIAL_AUDIT_LOGS,
-  INITIAL_INVOICES,
-  INITIAL_VOUCHERS,
   INITIAL_WHATSAPP_REMINDERS,
   INITIAL_WHATSAPP_TEMPLATES,
 } from "@/data/mockOperations";
-import { INITIAL_TASKS } from "@/data/mockTasks";
-import { INITIAL_CAMPAIGNS } from "@/data/mockCampaigns";
 import { INITIAL_CONVERSATIONS } from "@/data/mockConversations";
 import { INITIAL_SETTINGS } from "@/data/mockSettings";
-import { clearCrmDataStorage, loadFromStorage, saveToStorage, STORAGE_KEYS } from "@/utils/storage";
-import { getStageMeta } from "@/utils/crmHelpers";
+import { loadFromStorage, saveToStorage, STORAGE_KEYS } from "@/utils/storage";
 import { useAuth } from "./AuthContext";
-import { ApiError, ApiUser, apiDelete, apiGet, apiPatch, apiPost } from "@/api/client";
+import { ApiError, ApiUser, apiDelete, apiGet, apiPatch, apiPost, apiPut } from "@/api/client";
 
-interface LeadApiRecord extends Omit<Lead, "budget" | "campaignId" | "travelStartDate" | "travelEndDate"> {
+interface LeadApiRecord
+  extends Omit<Lead, "budget" | "campaignId" | "travelStartDate" | "travelEndDate"> {
   budget: string | number;
   campaignId: string | null;
   travelStartDate: string | null;
   travelEndDate: string | null;
 }
 
-interface LeadApiPage {
+interface PaginatedResponse<T> {
   count: number;
   next: string | null;
-  results: LeadApiRecord[];
+  results: T[];
 }
 
-interface LeadApiOptions {
+export interface LeadApiOptions {
   sources: { id: string; key: string; label: string; enabled: boolean }[];
   stages: { id: string; key: LeadStatus; label: string; position: number; enabled: boolean }[];
   campaigns: { id: string; name: string; source: string }[];
   packages: { id: string; title: string }[];
   assignees: User[];
+  opsAssignees: User[];
 }
 
-interface LeadApiOptionsResponse extends Omit<LeadApiOptions, "assignees"> {
+interface LeadApiOptionsResponse extends Omit<LeadApiOptions, "assignees" | "opsAssignees"> {
   assignees: ApiUser[];
+  opsAssignees?: ApiUser[];
+}
+
+export interface ReportsSummaryResponse {
+  totalLeads: number;
+  convertedLeads: number;
+  conversionRate: number;
+  totalQuotes: number;
+  acceptedQuotes: number;
+  activeBookings: number;
+  completedBookings: number;
+  bookedRevenue: string;
+  totalCollected: string;
+  totalOutstanding: string;
+  estimatedProfit: string;
+  byStage: Array<{ stage__key: string; stage__label: string; count: number }>;
+  bySource: Array<{ source__label: string; leads: number; converted: number }>;
+  byDestination: Array<{ destination: string; enquiries: number; booked: number }>;
 }
 
 export interface NewLeadInput {
@@ -124,9 +137,9 @@ export interface NewQuotationInput {
   leadId: string;
   customerId?: string | null;
   itineraryId?: string | null;
-  customerName: string;
-  customerPhone: string;
-  customerEmail: string;
+  customerName?: string;
+  customerPhone?: string;
+  customerEmail?: string;
   destination: string;
   departureCity: string;
   packageId: string | null;
@@ -147,6 +160,8 @@ export interface NewQuotationInput {
   assignedToId: string | null;
   inclusionsNote: string;
   exclusionsNote?: string;
+  paymentSchedule?: string;
+  terms?: string;
 }
 
 export interface ConvertToBookingInput {
@@ -167,6 +182,8 @@ export interface ConvertToBookingInput {
   tripType: TripType;
   hotelPreference: HotelPreference;
   hotelName: string;
+  hotelId?: string | null;
+  servicesPayload?: Partial<BookingServiceItem>[];
   totalAmount: number;
   paidAmount: number;
   bookingStatus: BookingStatus;
@@ -174,6 +191,29 @@ export interface ConvertToBookingInput {
   opsAssigneeId?: string | null;
   operations?: BookingOperations;
   specialRequests: string;
+}
+
+export interface BookingServiceMutationInput {
+  bookingId: string;
+  serviceType: BookingServiceItem["serviceType"];
+  hotelId?: string | null;
+  supplierId?: string | null;
+  title?: string;
+  providerName?: string;
+  providerPhone?: string;
+  providerEmail?: string;
+  roomType?: string;
+  mealPlan?: string;
+  roomsOrUnits?: number;
+  serviceDate?: string | null;
+  endDate?: string | null;
+  confirmationNumber?: string;
+  status?: BookingServiceStatus;
+  quotedCost?: number;
+  actualCost?: number;
+  dueDate?: string | null;
+  notes?: string;
+  createSupplier?: boolean;
 }
 
 export interface NewCustomerInput {
@@ -189,12 +229,26 @@ export interface NewCustomerInput {
   notes: string;
 }
 
+export interface NewTeamMemberInput {
+  name: string;
+  email: string;
+  password?: string;
+  role: UserRole;
+  phone: string;
+  department: string;
+  officeId?: string;
+  active: boolean;
+  monthlyTarget: number;
+}
+
 interface CrmContextValue {
   leads: Lead[];
   leadOptions: LeadApiOptions;
   leadLoading: boolean;
+  crmLoading: boolean;
   leadError: string;
   refreshLeads: () => Promise<void>;
+  refreshAll: () => Promise<void>;
   customers: Customer[];
   itineraries: Itinerary[];
   suppliers: Supplier[];
@@ -202,6 +256,7 @@ interface CrmContextValue {
   packages: TourPackage[];
   quotations: Quotation[];
   bookings: Booking[];
+  supplierPayables: SupplierPayable[];
   vouchers: Voucher[];
   invoices: Invoice[];
   tasks: Task[];
@@ -226,26 +281,28 @@ interface CrmContextValue {
     whatsapp?: string;
     excludeId?: string;
   }) => Customer[];
-  addCustomer: (input: NewCustomerInput) => Customer;
-  updateCustomer: (id: string, updates: Partial<Customer>) => void;
-  updateCustomerConsent: (customerId: string, consent: WhatsAppConsentStatus) => void;
+  convertLeadToCustomer: (leadId: string) => Promise<{ created: boolean; customer: Customer }>;
+  addCustomer: (input: NewCustomerInput) => Promise<Customer>;
+  updateCustomer: (id: string, updates: Partial<Customer>) => Promise<void>;
+  updateCustomerConsent: (customerId: string, consent: WhatsAppConsentStatus) => Promise<void>;
 
   addItinerary: (
     input: Omit<Itinerary, "id" | "itineraryNumber" | "createdAt" | "updatedAt">,
-  ) => Itinerary;
-  updateItinerary: (id: string, updates: Partial<Itinerary>) => void;
-  deleteItinerary: (id: string) => void;
+  ) => Promise<Itinerary>;
+  updateItinerary: (id: string, updates: Partial<Itinerary>) => Promise<Itinerary>;
+  deleteItinerary: (id: string) => Promise<void>;
+  archiveItinerary: (id: string) => Promise<void>;
 
-  addSupplier: (input: Omit<Supplier, "id" | "code">) => Supplier;
-  updateSupplier: (id: string, updates: Partial<Supplier>) => void;
-  addHotel: (input: Omit<HotelProperty, "id">) => HotelProperty;
-  updateHotel: (id: string, updates: Partial<HotelProperty>) => void;
+  addSupplier: (input: Omit<Supplier, "id" | "code">) => Promise<Supplier>;
+  updateSupplier: (id: string, updates: Partial<Supplier>) => Promise<void>;
+  addHotel: (input: Omit<HotelProperty, "id">) => Promise<HotelProperty>;
+  updateHotel: (id: string, updates: Partial<HotelProperty>) => Promise<void>;
 
   addLead: (input: NewLeadInput) => Promise<Lead>;
   updateLead: (id: string, updates: Partial<Lead>, activityTitle?: string) => Promise<void>;
   deleteLeads: (ids: string[]) => Promise<void>;
   bulkUpdateLeadStatus: (ids: string[], status: LeadStatus) => Promise<void>;
-  bulkAssignLeads: (ids: string[], assignedToId: string | null) => Promise<void>;
+  bulkAssignLeads: (ids: string[], assignedToId: string | null) => Promise<number>;
   addLeadNote: (leadId: string, text: string) => Promise<void>;
   addLeadInteraction: (
     leadId: string,
@@ -254,45 +311,73 @@ interface CrmContextValue {
   ) => Promise<void>;
   markLeadLost: (leadId: string, reason: string) => Promise<void>;
 
-  addPackage: (input: Omit<TourPackage, "id" | "bookingsCount">) => TourPackage;
-  updatePackage: (id: string, updates: Partial<TourPackage>) => void;
+  addPackage: (input: Omit<TourPackage, "id" | "bookingsCount">) => Promise<TourPackage>;
+  updatePackage: (id: string, updates: Partial<TourPackage>) => Promise<void>;
 
-  addQuotation: (input: NewQuotationInput) => Quotation;
-  updateQuotation: (id: string, updates: Partial<Quotation>) => void;
-  deleteQuotation: (id: string) => void;
+  addQuotation: (input: NewQuotationInput) => Promise<Quotation>;
+  reviseQuotation: (id: string, updates: Partial<Quotation>) => Promise<Quotation>;
+  updateQuotation: (id: string, updates: Partial<Quotation>) => Promise<void>;
+  deleteQuotation: (id: string) => Promise<void>;
+  archiveQuotation: (id: string) => Promise<void>;
 
-  convertToBooking: (input: ConvertToBookingInput) => Booking;
-  updateBooking: (id: string, updates: Partial<Booking>) => void;
+  convertToBooking: (input: ConvertToBookingInput) => Promise<Booking>;
+  updateBooking: (id: string, updates: Partial<Booking>) => Promise<void>;
   updateBookingOperations: (
     id: string,
     ops: BookingOperations,
     opsAssigneeId?: string | null,
-  ) => void;
-  recordBookingPayment: (id: string, amountAdded: number) => void;
+    bookingStatus?: BookingStatus,
+  ) => Promise<void>;
+  completeBooking: (id: string) => Promise<Booking>;
+  recordBookingPayment: (id: string, amountAdded: number) => Promise<void>;
+  addBookingService: (input: BookingServiceMutationInput) => Promise<BookingServiceItem>;
+  updateBookingService: (
+    serviceId: string,
+    updates: Partial<BookingServiceMutationInput>,
+  ) => Promise<BookingServiceItem>;
+  deleteBookingService: (serviceId: string, bookingId: string) => Promise<void>;
+  recordSupplierPayment: (
+    payableId: string,
+    amount: number,
+    method: PaymentMethod,
+    reference: string,
+    notes?: string,
+  ) => Promise<SupplierPayable>;
+  updateSupplierPayable: (
+    payableId: string,
+    updates: { payableAmount?: number; dueDate?: string | null; paymentTerms?: string; notes?: string },
+  ) => Promise<SupplierPayable>;
 
-  addVoucher: (input: Omit<Voucher, "id" | "voucherNumber" | "issuedAt" | "issuedBy">) => Voucher;
-  generateDefaultVouchersForBooking: (booking: Booking) => Voucher[];
-  deleteVoucher: (id: string) => void;
+  addVoucher: (
+    input: Omit<Voucher, "id" | "voucherNumber" | "issuedAt" | "issuedBy">,
+  ) => Promise<Voucher>;
+  generateDefaultVouchersForBooking: (booking: Booking) => Promise<Voucher[]>;
+  deleteVoucher: (id: string) => Promise<void>;
 
-  createInvoiceFromBooking: (booking: Booking, taxRate?: number, dueDate?: string) => Invoice;
+  createInvoiceFromBooking: (
+    booking: Booking,
+    taxRate?: number,
+    dueDate?: string,
+  ) => Promise<Invoice>;
   addInvoice: (
     input: Omit<
       Invoice,
       "id" | "invoiceNumber" | "paidAmount" | "balanceDue" | "status" | "receipts" | "createdAt"
     >,
-  ) => Invoice;
+  ) => Promise<Invoice>;
   recordInvoicePayment: (
     invoiceId: string,
     amount: number,
     method: PaymentMethod,
     reference: string,
-  ) => void;
+  ) => Promise<void>;
 
-  addTask: (input: NewTaskInput) => Task;
-  updateTask: (id: string, updates: Partial<Task>) => void;
-  toggleTaskComplete: (id: string) => void;
-  deleteTask: (id: string) => void;
+  addTask: (input: NewTaskInput) => Promise<Task>;
+  updateTask: (id: string, updates: Partial<Task>) => Promise<void>;
+  toggleTaskComplete: (id: string) => Promise<void>;
+  deleteTask: (id: string) => Promise<void>;
 
+  // Simulated Messaging UI Placeholder (WhatsApp/Facebook APIs are intentionally not connected)
   sendMessage: (conversationId: string, text: string) => void;
   markConversationRead: (conversationId: string) => void;
   startOrOpenConversation: (leadId: string, channel: Conversation["channel"]) => string;
@@ -303,13 +388,15 @@ interface CrmContextValue {
   ) => WhatsAppReminder;
   updateWhatsAppReminderStatus: (id: string, status: WhatsAppReminder["status"]) => void;
 
-  addCampaign: (input: Omit<Campaign, "id">) => Campaign;
-  updateCampaign: (id: string, updates: Partial<Campaign>) => void;
+  addCampaign: (input: Omit<Campaign, "id">) => Promise<Campaign>;
+  updateCampaign: (id: string, updates: Partial<Campaign>) => Promise<void>;
 
-  addTeamMember: (input: Omit<User, "id" | "joinedAt" | "avatarColor">) => User;
-  updateTeamMember: (id: string, updates: Partial<User>) => void;
+  addTeamMember: (input: NewTeamMemberInput) => Promise<User>;
+  updateTeamMember: (id: string, updates: Partial<User>) => Promise<void>;
 
-  updateSettings: (updates: Partial<CrmSettings>) => void;
+  updateSettings: (updates: Partial<CrmSettings>) => Promise<void>;
+  updateMyProfile: (updates: { name: string; phone: string; department: string }) => Promise<void>;
+  fetchReportsSummary: (days?: string, source?: string) => Promise<ReportsSummaryResponse>;
   logAudit: (
     entityType: AuditLogEntityType,
     entityId: string,
@@ -331,21 +418,16 @@ const AVATAR_PALETTE = [
   "bg-rose-500/20 text-rose-400 border-rose-500/30",
 ];
 
-function computePaymentStatus(total: number, paid: number): PaymentStatus {
-  if (paid <= 0) return "Pending";
-  if (paid >= total) return "Paid";
-  return "Partial";
-}
-
-function computeInvoiceStatus(total: number, paid: number, dueDate: string): InvoiceStatus {
-  if (paid >= total) return "Paid";
-  if (dueDate && new Date(dueDate).getTime() < Date.now()) return "Overdue";
-  if (paid > 0) return "Partial";
-  return "Unpaid";
-}
-
 function normalizeDigits(phone: string | undefined): string {
   return (phone || "").replace(/\D/g, "").slice(-10);
+}
+
+function mapApiUser(member: ApiUser, idx = 0): User {
+  return {
+    ...member,
+    monthlyTarget: Number(member.monthlyTarget || 0),
+    avatarColor: member.avatarColor || AVATAR_PALETTE[idx % AVATAR_PALETTE.length],
+  };
 }
 
 function mapApiLead(record: LeadApiRecord): Lead {
@@ -356,6 +438,122 @@ function mapApiLead(record: LeadApiRecord): Lead {
     travelStartDate: record.travelStartDate || "",
     travelEndDate: record.travelEndDate || "",
     followUpDate: record.followUpDate?.slice(0, 10) || null,
+  };
+}
+
+function mapApiPackage(raw: Record<string, unknown>): TourPackage {
+  return {
+    ...(raw as unknown as TourPackage),
+    pricePerAdult: Number(raw.pricePerAdult || 0),
+    pricePerChild: Number(raw.pricePerChild || 0),
+    bookingsCount: Number(raw.bookingsCount || 0),
+  };
+}
+
+function dedupeById<T extends { id: string }>(items: T[]): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const item of items) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+function mapApiSupplier(raw: Record<string, unknown>): Supplier {
+  return {
+    ...(raw as unknown as Supplier),
+    rating: Number(raw.rating || 4.5),
+  };
+}
+
+function mapApiQuotation(raw: Record<string, unknown>): Quotation {
+  return {
+    ...(raw as unknown as Quotation),
+    baseAmount: Number(raw.baseAmount || 0),
+    flightAndTransfers: Number(raw.flightAndTransfers || 0),
+    taxesAndFees: Number(raw.taxesAndFees || 0),
+    discount: Number(raw.discount || 0),
+    totalAmount: Number(raw.totalAmount || 0),
+    travelStartDate: (raw.travelStartDate as string) || "",
+    travelEndDate: (raw.travelEndDate as string) || "",
+    validUntil: (raw.validUntil as string) || "",
+  };
+}
+
+function mapApiBookingService(raw: Record<string, unknown>): BookingServiceItem {
+  return {
+    ...(raw as unknown as BookingServiceItem),
+    roomsOrUnits: Number(raw.roomsOrUnits || 1),
+    quotedCost: Number(raw.quotedCost || 0),
+    actualCost: Number(raw.actualCost || 0),
+    sortOrder: Number(raw.sortOrder || 0),
+  };
+}
+
+function mapApiBooking(raw: Record<string, unknown>): Booking {
+  const servicesRaw = Array.isArray(raw.services) ? raw.services : [];
+  return {
+    ...(raw as unknown as Booking),
+    totalAmount: Number(raw.totalAmount || 0),
+    paidAmount: Number(raw.paidAmount || 0),
+    travelStartDate: (raw.travelStartDate as string) || "",
+    travelEndDate: (raw.travelEndDate as string) || "",
+    services: servicesRaw.map((s) => mapApiBookingService(s as Record<string, unknown>)),
+  };
+}
+
+function mapApiSupplierPayable(raw: Record<string, unknown>): SupplierPayable {
+  const paymentsRaw = Array.isArray(raw.payments) ? raw.payments : [];
+  return {
+    ...(raw as unknown as SupplierPayable),
+    quotedAmount: Number(raw.quotedAmount || 0),
+    payableAmount: Number(raw.payableAmount || 0),
+    paidAmount: Number(raw.paidAmount || 0),
+    balanceDue: Number(raw.balanceDue || 0),
+    varianceAmount: Number(raw.varianceAmount || 0),
+    payments: paymentsRaw.map((p: Record<string, unknown>) => ({
+      ...(p as unknown as SupplierPaymentRecord),
+      amount: Number(p.amount || 0),
+    })),
+  };
+}
+
+function mapApiInvoice(raw: Record<string, unknown>): Invoice {
+  const receiptsRaw = Array.isArray(raw.receipts) ? raw.receipts : [];
+  const lineItemsRaw = Array.isArray(raw.lineItems) ? raw.lineItems : [];
+  return {
+    ...(raw as unknown as Invoice),
+    subtotal: Number(raw.subtotal || 0),
+    taxRate: Number(raw.taxRate || 0),
+    taxAmount: Number(raw.taxAmount || 0),
+    discount: Number(raw.discount || 0),
+    totalAmount: Number(raw.totalAmount || 0),
+    paidAmount: Number(raw.paidAmount || 0),
+    balanceDue: Number(raw.balanceDue || 0),
+    receipts: receiptsRaw.map((r: Record<string, unknown>) => ({
+      ...(r as unknown as PaymentReceipt),
+      amount: Number(r.amount || 0),
+    })),
+    lineItems: lineItemsRaw.map((li: Record<string, unknown>) => ({
+      description: String(li.description || ""),
+      qty: Number(li.qty || 1),
+      rate: Number(li.rate || 0),
+      amount: Number(li.amount || 0),
+    })),
+  };
+}
+
+function mapApiCampaign(raw: Record<string, unknown>): Campaign {
+  return {
+    ...(raw as unknown as Campaign),
+    budget: Number(raw.budget || 0),
+    spent: Number(raw.spent || 0),
+    clicks: Number(raw.clicks || 0),
+    leadsGenerated: Number(raw.leadsGenerated || 0),
+    conversions: Number(raw.conversions || 0),
   };
 }
 
@@ -416,10 +614,27 @@ function mergeSettings(raw: Partial<CrmSettings> | null | undefined): CrmSetting
   };
 }
 
+async function fetchAllPages<T>(basePath: string): Promise<T[]> {
+  const separator = basePath.includes("?") ? "&" : "?";
+  const first = await apiGet<PaginatedResponse<T> | T[]>(`${basePath}${separator}page=1`);
+  if (Array.isArray(first)) return first;
+  const results = [...first.results];
+  let page = 2;
+  while (first.next && results.length < first.count) {
+    const next = await apiGet<PaginatedResponse<T>>(`${basePath}${separator}page=${page}`);
+    results.push(...next.results);
+    if (!next.next) break;
+    page += 1;
+  }
+  return results;
+}
+
 export function CrmProvider({ children }: { children: React.ReactNode }) {
   const { user, updateCurrentUser } = useAuth();
-  const actorName = user?.name || "Elena Vance";
-  const actorRole = user?.role || "Admin";
+  const actorName = user?.name || "CRM User";
+  const userId = user?.id ?? null;
+  const userRole = user?.role ?? null;
+  const packagesSyncSeq = useRef(0);
 
   const [leads, setLeads] = useState<Lead[]>([]);
   const [leadOptions, setLeadOptions] = useState<LeadApiOptions>({
@@ -428,42 +643,29 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     campaigns: [],
     packages: [],
     assignees: [],
+    opsAssignees: [],
   });
   const [leadLoading, setLeadLoading] = useState(true);
+  const [crmLoading, setCrmLoading] = useState(true);
   const [leadError, setLeadError] = useState("");
-  const [customers, setCustomers] = useState<Customer[]>(() =>
-    loadFromStorage(STORAGE_KEYS.CUSTOMERS, INITIAL_CUSTOMERS),
-  );
-  const [itineraries, setItineraries] = useState<Itinerary[]>(() =>
-    loadFromStorage(STORAGE_KEYS.ITINERARIES, INITIAL_ITINERARIES),
-  );
-  const [suppliers, setSuppliers] = useState<Supplier[]>(() =>
-    loadFromStorage(STORAGE_KEYS.SUPPLIERS, INITIAL_SUPPLIERS),
-  );
-  const [hotels, setHotels] = useState<HotelProperty[]>(() =>
-    loadFromStorage(STORAGE_KEYS.HOTELS, INITIAL_HOTELS),
-  );
-  const [packages, setPackages] = useState<TourPackage[]>(() =>
-    loadFromStorage(STORAGE_KEYS.PACKAGES, INITIAL_PACKAGES),
-  );
-  const [quotations, setQuotations] = useState<Quotation[]>(() =>
-    loadFromStorage(STORAGE_KEYS.QUOTATIONS, INITIAL_QUOTATIONS),
-  );
-  const [bookings, setBookings] = useState<Booking[]>(() =>
-    loadFromStorage(STORAGE_KEYS.BOOKINGS, INITIAL_BOOKINGS),
-  );
-  const [vouchers, setVouchers] = useState<Voucher[]>(() =>
-    loadFromStorage(STORAGE_KEYS.VOUCHERS, INITIAL_VOUCHERS),
-  );
-  const [invoices, setInvoices] = useState<Invoice[]>(() =>
-    loadFromStorage(STORAGE_KEYS.INVOICES, INITIAL_INVOICES),
-  );
-  const [tasks, setTasks] = useState<Task[]>(() =>
-    loadFromStorage(STORAGE_KEYS.TASKS, INITIAL_TASKS),
-  );
-  const [campaigns, setCampaigns] = useState<Campaign[]>(() =>
-    loadFromStorage(STORAGE_KEYS.CAMPAIGNS, INITIAL_CAMPAIGNS),
-  );
+
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [itineraries, setItineraries] = useState<Itinerary[]>([]);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [hotels, setHotels] = useState<HotelProperty[]>([]);
+  const [packages, setPackages] = useState<TourPackage[]>([]);
+  const [quotations, setQuotations] = useState<Quotation[]>([]);
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [supplierPayables, setSupplierPayables] = useState<SupplierPayable[]>([]);
+  const [vouchers, setVouchers] = useState<Voucher[]>([]);
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [teamMembers, setTeamMembers] = useState<User[]>([]);
+  const [settings, setSettings] = useState<CrmSettings>(INITIAL_SETTINGS);
+
+  // Simulated Messaging Placeholders (Meta / WhatsApp webhook APIs not connected)
   const [conversations, setConversations] = useState<Conversation[]>(() =>
     loadFromStorage(STORAGE_KEYS.CONVERSATIONS, INITIAL_CONVERSATIONS),
   );
@@ -473,25 +675,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
   const [whatsappReminders, setWhatsappReminders] = useState<WhatsAppReminder[]>(() =>
     loadFromStorage(STORAGE_KEYS.WHATSAPP_REMINDERS, INITIAL_WHATSAPP_REMINDERS),
   );
-  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() =>
-    loadFromStorage(STORAGE_KEYS.AUDIT_LOGS, INITIAL_AUDIT_LOGS),
-  );
-  const [teamMembers, setTeamMembers] = useState<User[]>([]);
-  const [settings, setSettings] = useState<CrmSettings>(() =>
-    mergeSettings(loadFromStorage<Partial<CrmSettings>>(STORAGE_KEYS.SETTINGS, INITIAL_SETTINGS)),
-  );
 
-  useEffect(() => saveToStorage(STORAGE_KEYS.CUSTOMERS, customers), [customers]);
-  useEffect(() => saveToStorage(STORAGE_KEYS.ITINERARIES, itineraries), [itineraries]);
-  useEffect(() => saveToStorage(STORAGE_KEYS.SUPPLIERS, suppliers), [suppliers]);
-  useEffect(() => saveToStorage(STORAGE_KEYS.HOTELS, hotels), [hotels]);
-  useEffect(() => saveToStorage(STORAGE_KEYS.PACKAGES, packages), [packages]);
-  useEffect(() => saveToStorage(STORAGE_KEYS.QUOTATIONS, quotations), [quotations]);
-  useEffect(() => saveToStorage(STORAGE_KEYS.BOOKINGS, bookings), [bookings]);
-  useEffect(() => saveToStorage(STORAGE_KEYS.VOUCHERS, vouchers), [vouchers]);
-  useEffect(() => saveToStorage(STORAGE_KEYS.INVOICES, invoices), [invoices]);
-  useEffect(() => saveToStorage(STORAGE_KEYS.TASKS, tasks), [tasks]);
-  useEffect(() => saveToStorage(STORAGE_KEYS.CAMPAIGNS, campaigns), [campaigns]);
   useEffect(() => saveToStorage(STORAGE_KEYS.CONVERSATIONS, conversations), [conversations]);
   useEffect(
     () => saveToStorage(STORAGE_KEYS.WHATSAPP_TEMPLATES, whatsappTemplates),
@@ -501,14 +685,28 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     () => saveToStorage(STORAGE_KEYS.WHATSAPP_REMINDERS, whatsappReminders),
     [whatsappReminders],
   );
-  useEffect(() => saveToStorage(STORAGE_KEYS.AUDIT_LOGS, auditLogs), [auditLogs]);
-  useEffect(() => saveToStorage(STORAGE_KEYS.SETTINGS, settings), [settings]);
+
+  const refreshAuditLogs = useCallback(async () => {
+    if (!userId) return;
+    try {
+      const logs = await fetchAllPages<AuditLogEntry>("/audit-logs/");
+      setAuditLogs(logs);
+    } catch {
+      // Non-blocking audit refresh
+    }
+  }, [userId]);
 
   const refreshLeads = useCallback(async () => {
-    if (!user) {
+    if (!userId) {
       setLeads([]);
-      setLeadOptions({ sources: [], stages: [], campaigns: [], packages: [], assignees: [] });
-      setTeamMembers([]);
+      setLeadOptions({
+        sources: [],
+        stages: [],
+        campaigns: [],
+        packages: [],
+        assignees: [],
+        opsAssignees: [],
+      });
       setLeadLoading(false);
       setLeadError("");
       return;
@@ -517,63 +715,124 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     setLeadLoading(true);
     setLeadError("");
     try {
-      const [firstPage, responseOptions] = await Promise.all([
-        apiGet<LeadApiPage>("/leads/?page=1"),
+      const [leadRecords, responseOptions] = await Promise.all([
+        fetchAllPages<LeadApiRecord>("/leads/"),
         apiGet<LeadApiOptionsResponse>("/leads/options/"),
       ]);
-      const records = [...firstPage.results];
-      let page = 2;
-      while (firstPage.next && records.length < firstPage.count) {
-        const nextPage = await apiGet<LeadApiPage>(`/leads/?page=${page}`);
-        records.push(...nextPage.results);
-        if (!nextPage.next) break;
-        page += 1;
-      }
-
-      const currentUser: User = { ...user };
-      const apiMembers = responseOptions.assignees.map((member) => ({
-        ...member,
-        monthlyTarget: Number(member.monthlyTarget),
-      }));
-      const options: LeadApiOptions = { ...responseOptions, assignees: apiMembers };
-      const membersById = new Map(
-        [currentUser, ...apiMembers].map((member) => [member.id, member]),
-      );
-      setLeads(records.map(mapApiLead));
-      setLeadOptions(options);
-      setTeamMembers(Array.from(membersById.values()));
+      const assignees = responseOptions.assignees.map((m, i) => mapApiUser(m, i));
+      const opsAssignees = (responseOptions.opsAssignees || []).map((m, i) => mapApiUser(m, i));
+      setLeads(leadRecords.map(mapApiLead));
+      setLeadOptions({ ...responseOptions, assignees, opsAssignees });
     } catch (error) {
       setLeadError(getApiErrorMessage(error));
       throw error;
     } finally {
       setLeadLoading(false);
     }
-  }, [user]);
+  }, [userId]);
+
+  const refreshAll = useCallback(async () => {
+    if (!userId) {
+      setLeads([]);
+      setCustomers([]);
+      setItineraries([]);
+      setSuppliers([]);
+      setHotels([]);
+      setPackages([]);
+      setQuotations([]);
+      setBookings([]);
+      setSupplierPayables([]);
+      setVouchers([]);
+      setInvoices([]);
+      setTasks([]);
+      setCampaigns([]);
+      setAuditLogs([]);
+      setTeamMembers([]);
+      setSettings(INITIAL_SETTINGS);
+      setLeadLoading(false);
+      setCrmLoading(false);
+      setLeadError("");
+      return;
+    }
+
+    setCrmLoading(true);
+    setLeadLoading(true);
+    setLeadError("");
+    const pkgSeqAtStart = ++packagesSyncSeq.current;
+    try {
+      const [
+        leadRecords,
+        responseOptions,
+        custRecords,
+        pkgRecords,
+        itinRecords,
+        supRecords,
+        hotelRecords,
+        quoteRecords,
+        bookingRecords,
+        payableRecords,
+        voucherRecords,
+        invoiceRecords,
+        taskRecords,
+        campaignRecords,
+        teamRecords,
+        settingsRecord,
+        auditRecords,
+      ] = await Promise.all([
+        fetchAllPages<LeadApiRecord>("/leads/"),
+        apiGet<LeadApiOptionsResponse>("/leads/options/"),
+        fetchAllPages<Customer>("/customers/"),
+        fetchAllPages<Record<string, unknown>>("/packages/"),
+        fetchAllPages<Itinerary>("/itineraries/"),
+        fetchAllPages<Record<string, unknown>>("/suppliers/"),
+        fetchAllPages<HotelProperty>("/hotels/"),
+        fetchAllPages<Record<string, unknown>>("/quotations/"),
+        fetchAllPages<Record<string, unknown>>("/bookings/"),
+        userRole !== "Sales Executive"
+          ? fetchAllPages<Record<string, unknown>>("/supplier-payables/").catch(() => [])
+          : Promise.resolve([]),
+        fetchAllPages<Voucher>("/vouchers/"),
+        fetchAllPages<Record<string, unknown>>("/invoices/"),
+        fetchAllPages<Task>("/tasks/"),
+        fetchAllPages<Record<string, unknown>>("/campaigns/"),
+        apiGet<ApiUser[]>("/team/"),
+        apiGet<Partial<CrmSettings>>("/settings/"),
+        fetchAllPages<AuditLogEntry>("/audit-logs/"),
+      ]);
+
+      const assignees = responseOptions.assignees.map((m, i) => mapApiUser(m, i));
+      const opsAssignees = (responseOptions.opsAssignees || []).map((m, i) => mapApiUser(m, i));
+      setLeads(leadRecords.map(mapApiLead));
+      setLeadOptions({ ...responseOptions, assignees, opsAssignees });
+      setCustomers(custRecords);
+      if (pkgSeqAtStart === packagesSyncSeq.current) {
+        setPackages(dedupeById(pkgRecords.map(mapApiPackage)));
+      }
+      setItineraries(itinRecords);
+      setSuppliers(supRecords.map(mapApiSupplier));
+      setHotels(hotelRecords);
+      setQuotations(quoteRecords.map(mapApiQuotation));
+      setBookings(bookingRecords.map(mapApiBooking));
+      setSupplierPayables(payableRecords.map(mapApiSupplierPayable));
+      setVouchers(voucherRecords);
+      setInvoices(invoiceRecords.map(mapApiInvoice));
+      setTasks(taskRecords);
+      setCampaigns(campaignRecords.map(mapApiCampaign));
+      setTeamMembers(teamRecords.map((m, i) => mapApiUser(m, i)));
+      setSettings(mergeSettings(settingsRecord));
+      setAuditLogs(auditRecords);
+    } catch (error) {
+      setLeadError(getApiErrorMessage(error));
+      throw error;
+    } finally {
+      setLeadLoading(false);
+      setCrmLoading(false);
+    }
+  }, [userId, userRole]);
 
   useEffect(() => {
-    void refreshLeads().catch(() => undefined);
-  }, [refreshLeads]);
-
-  const logAudit = (
-    entityType: AuditLogEntityType,
-    entityId: string,
-    entityLabel: string,
-    action: string,
-    details: string,
-  ) => {
-    const entry: AuditLogEntry = {
-      id: `aud-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      entityType,
-      entityId,
-      entityLabel,
-      action,
-      details,
-      actor: actorName,
-      actorRole,
-      timestamp: new Date().toISOString(),
-    };
-    setAuditLogs((prev) => [entry, ...prev].slice(0, 300));
-  };
+    void refreshAll().catch(() => undefined);
+  }, [refreshAll]);
 
   const getMemberById = (id: string | null | undefined) =>
     id ? teamMembers.find((m) => m.id === id) : undefined;
@@ -631,582 +890,107 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
-  const addCustomer = (input: NewCustomerInput): Customer => {
-    const now = new Date().toISOString();
-    const maxNum = customers.reduce((m, c) => {
-      const n = parseInt(c.customerCode.replace(/\D/g, ""), 10) || 100;
-      return Math.max(m, n);
-    }, 100);
-    const customerCode = `ASL-C${maxNum + 1}`;
-    const newCust: Customer = {
-      id: `cust-${Date.now()}`,
-      customerCode,
+  const convertLeadToCustomer = async (
+    leadId: string,
+  ): Promise<{ created: boolean; customer: Customer }> => {
+    const res = await apiPost<{ created: boolean; customer: Customer; lead: LeadApiRecord }>(
+      `/leads/${leadId}/convert-customer/`,
+      {},
+    );
+    const mappedLead = mapApiLead(res.lead);
+    setLeads((prev) => prev.map((l) => (l.id === leadId ? mappedLead : l)));
+    setCustomers((prev) => {
+      const exists = prev.some((c) => c.id === res.customer.id);
+      return exists
+        ? prev.map((c) => (c.id === res.customer.id ? res.customer : c))
+        : [res.customer, ...prev];
+    });
+    void refreshAuditLogs();
+    return { created: res.created, customer: res.customer };
+  };
+
+  const addCustomer = async (input: NewCustomerInput): Promise<Customer> => {
+    const created = await apiPost<Customer>("/customers/", {
       ...input,
-      name: input.name.trim(),
-      phone: input.phone.trim(),
       whatsapp: input.whatsapp.trim() || input.phone.trim(),
-      email: input.email.trim(),
-      city: input.city.trim(),
-      whatsappConsentDate: input.whatsappConsent === "Opted In" ? now.slice(0, 10) : null,
-      createdAt: now,
-    };
-    setCustomers((prev) => [newCust, ...prev]);
-    logAudit(
-      "customer",
-      newCust.id,
-      `${customerCode} • ${newCust.name}`,
-      "Customer Created",
-      `Added customer profile (${newCust.city || "India"}, ${newCust.phone}).`,
-    );
-    return newCust;
+    });
+    setCustomers((prev) => [created, ...prev]);
+    void refreshAuditLogs();
+    return created;
   };
 
-  const updateCustomer = (id: string, updates: Partial<Customer>) => {
-    const existing = customers.find((c) => c.id === id);
-    setCustomers((prev) => prev.map((c) => (c.id === id ? { ...c, ...updates } : c)));
-    if (existing) {
-      logAudit(
-        "customer",
-        id,
-        `${existing.customerCode} • ${updates.name || existing.name}`,
-        "Customer Updated",
-        `Updated customer profile details.`,
-      );
-    }
+  const updateCustomer = async (id: string, updates: Partial<Customer>): Promise<void> => {
+    const updated = await apiPatch<Customer>(`/customers/${id}/`, updates);
+    setCustomers((prev) => prev.map((c) => (c.id === id ? updated : c)));
+    void refreshAuditLogs();
   };
 
-  const updateCustomerConsent = (customerId: string, consent: WhatsAppConsentStatus) => {
-    const today = new Date().toISOString().slice(0, 10);
-    const existing = customers.find((c) => c.id === customerId);
-    setCustomers((prev) =>
-      prev.map((c) =>
-        c.id === customerId
-          ? {
-              ...c,
-              whatsappConsent: consent,
-              whatsappConsentDate: consent === "Opted In" ? today : c.whatsappConsentDate,
-            }
-          : c,
-      ),
-    );
-    if (existing) {
-      logAudit(
-        "whatsapp",
-        customerId,
-        `${existing.customerCode} • ${existing.name}`,
-        "WhatsApp Consent Updated",
-        `WhatsApp communication consent set to ${consent}.`,
-      );
-    }
+  const updateCustomerConsent = async (
+    customerId: string,
+    consent: WhatsAppConsentStatus,
+  ): Promise<void> => {
+    const updated = await apiPost<Customer>(`/customers/${customerId}/consent/`, {
+      whatsappConsent: consent,
+    });
+    setCustomers((prev) => prev.map((c) => (c.id === customerId ? updated : c)));
+    void refreshAuditLogs();
   };
 
-  // Itineraries
-  const addItinerary = (
+  const addItinerary = async (
     input: Omit<Itinerary, "id" | "itineraryNumber" | "createdAt" | "updatedAt">,
-  ): Itinerary => {
-    const now = new Date().toISOString();
-    const maxNum = itineraries.reduce((m, it) => {
-      const n = parseInt(it.itineraryNumber.replace(/\D/g, ""), 10) || 5000;
-      return Math.max(m, n);
-    }, 5000);
-    const itineraryNumber = `ITN-${maxNum + 1}`;
-    const created: Itinerary = {
-      id: `itin-${Date.now()}`,
-      itineraryNumber,
-      ...input,
-      createdAt: now,
-      updatedAt: now,
-    };
+  ): Promise<Itinerary> => {
+    const created = await apiPost<Itinerary>("/itineraries/", input);
     setItineraries((prev) => [created, ...prev]);
-    logAudit(
-      "itinerary",
-      created.id,
-      `${itineraryNumber} • ${created.destination}`,
-      created.isAiGenerated ? "AI Itinerary Generated" : "Itinerary Created",
-      `${created.title} (${created.durationNights}N/${created.durationDays}D).`,
-    );
+    void refreshAuditLogs();
     return created;
   };
 
-  const updateItinerary = (id: string, updates: Partial<Itinerary>) => {
-    const existing = itineraries.find((it) => it.id === id);
-    const now = new Date().toISOString();
-    setItineraries((prev) =>
-      prev.map((it) => (it.id === id ? { ...it, ...updates, updatedAt: now } : it)),
-    );
-    if (existing) {
-      logAudit(
-        "itinerary",
-        id,
-        `${existing.itineraryNumber} • ${existing.destination}`,
-        "Itinerary Updated",
-        `Updated day-wise schedule (${updates.days?.length ?? existing.days.length} days).`,
-      );
-    }
+  const updateItinerary = async (id: string, updates: Partial<Itinerary>): Promise<Itinerary> => {
+    const updated = await apiPatch<Itinerary>(`/itineraries/${id}/`, updates);
+    setItineraries((prev) => prev.map((it) => (it.id === id ? updated : it)));
+    void refreshAuditLogs();
+    return updated;
   };
 
-  const deleteItinerary = (id: string) => {
-    const existing = itineraries.find((it) => it.id === id);
+  const deleteItinerary = async (id: string): Promise<void> => {
+    await apiDelete(`/itineraries/${id}/`);
     setItineraries((prev) => prev.filter((it) => it.id !== id));
-    if (existing) {
-      logAudit(
-        "itinerary",
-        id,
-        `${existing.itineraryNumber} • ${existing.destination}`,
-        "Itinerary Deleted",
-        `Removed itinerary ${existing.title}.`,
-      );
-    }
+    void refreshAuditLogs();
   };
 
-  // Suppliers & Hotels
-  const addSupplier = (input: Omit<Supplier, "id" | "code">): Supplier => {
-    const nextIdx = suppliers.length + 1;
-    const code = `SUP-${input.destination.slice(0, 3).toUpperCase()}-${String(nextIdx).padStart(2, "0")}`;
-    const created: Supplier = { id: `sup-${Date.now()}`, code, ...input };
-    setSuppliers((prev) => [created, ...prev]);
-    logAudit(
-      "supplier",
-      created.id,
-      `${code} • ${created.name}`,
-      "Supplier Added",
-      `Added ${created.category} supplier for ${created.destination}.`,
-    );
-    return created;
+  const archiveItinerary = async (id: string): Promise<void> => {
+    await apiPost(`/itineraries/${id}/archive/`, {});
+    setItineraries((prev) => prev.filter((it) => it.id !== id));
+    void refreshAuditLogs();
   };
 
-  const updateSupplier = (id: string, updates: Partial<Supplier>) => {
-    const existing = suppliers.find((s) => s.id === id);
-    setSuppliers((prev) => prev.map((s) => (s.id === id ? { ...s, ...updates } : s)));
-    if (existing) {
-      logAudit(
-        "supplier",
-        id,
-        `${existing.code} • ${existing.name}`,
-        "Supplier Updated",
-        `Updated vendor profile / contract details.`,
-      );
-    }
+  const addSupplier = async (input: Omit<Supplier, "id" | "code">): Promise<Supplier> => {
+    const created = await apiPost<Record<string, unknown>>("/suppliers/", input);
+    const mapped = mapApiSupplier(created);
+    setSuppliers((prev) => [mapped, ...prev]);
+    void refreshAuditLogs();
+    return mapped;
   };
 
-  const addHotel = (input: Omit<HotelProperty, "id">): HotelProperty => {
-    const created: HotelProperty = { id: `hot-${Date.now()}`, ...input };
+  const updateSupplier = async (id: string, updates: Partial<Supplier>): Promise<void> => {
+    const updated = await apiPatch<Record<string, unknown>>(`/suppliers/${id}/`, updates);
+    const mapped = mapApiSupplier(updated);
+    setSuppliers((prev) => prev.map((s) => (s.id === id ? mapped : s)));
+  };
+
+  const addHotel = async (input: Omit<HotelProperty, "id">): Promise<HotelProperty> => {
+    const created = await apiPost<HotelProperty>("/hotels/", input);
     setHotels((prev) => [created, ...prev]);
-    logAudit(
-      "supplier",
-      created.id,
-      `${created.name} (${created.destination})`,
-      "Hotel Added",
-      `Added ${created.starCategory} hotel with ${created.roomRates.length} room rate plan(s).`,
-    );
+    void refreshAuditLogs();
     return created;
   };
 
-  const updateHotel = (id: string, updates: Partial<HotelProperty>) => {
-    const existing = hotels.find((h) => h.id === id);
-    setHotels((prev) => prev.map((h) => (h.id === id ? { ...h, ...updates } : h)));
-    if (existing) {
-      logAudit(
-        "supplier",
-        id,
-        `${existing.name} (${existing.destination})`,
-        "Hotel Updated",
-        `Updated hotel rates, room plans, or cancellation policy.`,
-      );
-    }
+  const updateHotel = async (id: string, updates: Partial<HotelProperty>): Promise<void> => {
+    const updated = await apiPatch<HotelProperty>(`/hotels/${id}/`, updates);
+    setHotels((prev) => prev.map((h) => (h.id === id ? updated : h)));
   };
 
   // Leads
-  const addLead = (input: NewLeadInput): Lead => {
-    const now = new Date().toISOString();
-    const maxNum = leads.reduce((max, l) => Math.max(max, l.leadNumber), 1000);
-    const nextNum = maxNum + 1;
-    const campaign = campaigns.find((c) => c.id === input.campaignId);
-    const campaignName = campaign?.name || "Direct Travel Desk";
-
-    // Link or auto-create matching Customer profile
-    let resolvedCustomerId = input.customerId || null;
-    if (!resolvedCustomerId) {
-      const dupes = findDuplicateCustomers({
-        phone: input.phone,
-        whatsapp: input.whatsapp,
-        email: input.email,
-      });
-      if (dupes.length > 0) {
-        resolvedCustomerId = dupes[0].id;
-      } else {
-        const createdCust = addCustomer({
-          name: input.name,
-          phone: input.phone,
-          whatsapp: input.whatsapp || input.phone,
-          email: input.email,
-          city: input.departureCity,
-          passportNumber: "",
-          preferences: `${input.hotelPreference} • ${input.tripType} holidays`,
-          tags: [input.tripType],
-          whatsappConsent: input.source === "WhatsApp Business" ? "Opted In" : "Pending",
-          notes: input.initialNote?.trim() || `Enquired for ${input.destination}.`,
-        });
-        resolvedCustomerId = createdCust.id;
-      }
-    }
-
-    const activities: Lead["activities"] = [
-      {
-        id: `act-${Date.now()}-1`,
-        type: "created",
-        title: "Travel Enquiry Captured",
-        description: `${input.destination} (${input.tripType}, ${input.adults}A${
-          input.children ? ` + ${input.children}C` : ""
-        }) via ${input.source}`,
-        actor: actorName,
-        timestamp: now,
-      },
-    ];
-
-    if (input.assignedToId) {
-      activities.unshift({
-        id: `act-${Date.now()}-2`,
-        type: "assigned",
-        title: "Consultant Assigned",
-        description: `Assigned to ${getMemberName(input.assignedToId)}`,
-        actor: actorName,
-        timestamp: now,
-      });
-    }
-
-    const notes: Lead["notes"] = input.initialNote?.trim()
-      ? [
-          {
-            id: `note-${Date.now()}`,
-            text: input.initialNote.trim(),
-            author: actorName,
-            createdAt: now,
-          },
-        ]
-      : [];
-
-    const newLead: Lead = {
-      id: `lead-${nextNum}`,
-      leadNumber: nextNum,
-      customerId: resolvedCustomerId,
-      name: input.name.trim(),
-      phone: input.phone.trim(),
-      whatsapp: input.whatsapp.trim() || input.phone.trim(),
-      email: input.email.trim(),
-      destination: input.destination.trim(),
-      departureCity: input.departureCity.trim(),
-      travelStartDate: input.travelStartDate,
-      travelEndDate: input.travelEndDate,
-      adults: input.adults,
-      children: input.children,
-      tripType: input.tripType,
-      budget: input.budget,
-      hotelPreference: input.hotelPreference,
-      packageId: input.packageId ?? null,
-      source: input.source,
-      campaignId: input.campaignId || "cmp-5",
-      campaignName,
-      status: input.status,
-      priority: input.priority,
-      assignedToId: input.assignedToId,
-      leadScore: input.leadScore,
-      followUpDate: input.followUpDate,
-      createdAt: now,
-      lastContactedAt: null,
-      notes,
-      activities,
-    };
-
-    setLeads((prev) => [newLead, ...prev]);
-
-    if (campaign) {
-      setCampaigns((prev) =>
-        prev.map((c) =>
-          c.id === campaign.id ? { ...c, leadsGenerated: c.leadsGenerated + 1 } : c,
-        ),
-      );
-    }
-
-    logAudit(
-      "lead",
-      newLead.id,
-      `TRV-${nextNum} • ${newLead.name}`,
-      "Enquiry Created",
-      `New ${newLead.destination} enquiry (${newLead.tripType}) from ${newLead.source}.`,
-    );
-
-    return newLead;
-  };
-
-  const updateLead = (id: string, updates: Partial<Lead>, activityTitle?: string) => {
-    const now = new Date().toISOString();
-    const existing = leads.find((l) => l.id === id);
-    setLeads((prev) =>
-      prev.map((lead) => {
-        if (lead.id !== id) return lead;
-
-        const newActivities = [...lead.activities];
-        if (updates.status && updates.status !== lead.status) {
-          newActivities.unshift({
-            id: `act-${Date.now()}-st`,
-            type:
-              updates.status === "converted"
-                ? "converted"
-                : updates.status === "lost"
-                  ? "lost"
-                  : "status_change",
-            title: "Status Updated",
-            description: `Moved from ${getStageMeta(lead.status).label} to ${getStageMeta(updates.status).label}`,
-            actor: actorName,
-            timestamp: now,
-          });
-        } else if (
-          updates.assignedToId !== undefined &&
-          updates.assignedToId !== lead.assignedToId
-        ) {
-          newActivities.unshift({
-            id: `act-${Date.now()}-as`,
-            type: "assigned",
-            title: "Consultant Reassigned",
-            description: `Reassigned to ${getMemberName(updates.assignedToId)}`,
-            actor: actorName,
-            timestamp: now,
-          });
-        } else if (activityTitle) {
-          newActivities.unshift({
-            id: `act-${Date.now()}-ed`,
-            type: "note",
-            title: activityTitle,
-            description: "Travel enquiry details updated.",
-            actor: actorName,
-            timestamp: now,
-          });
-        }
-
-        const nextCampaignName =
-          updates.campaignId && updates.campaignId !== lead.campaignId
-            ? campaigns.find((c) => c.id === updates.campaignId)?.name || lead.campaignName
-            : updates.campaignName ?? lead.campaignName;
-
-        return {
-          ...lead,
-          ...updates,
-          campaignName: nextCampaignName,
-          activities: newActivities,
-        };
-      }),
-    );
-
-    if (existing) {
-      if (updates.status && updates.status !== existing.status) {
-        logAudit(
-          "lead",
-          id,
-          `TRV-${existing.leadNumber} • ${existing.name}`,
-          "Lead Stage Changed",
-          `Stage changed from ${getStageMeta(existing.status).label} to ${getStageMeta(updates.status).label}.`,
-        );
-      } else if (updates.assignedToId !== undefined && updates.assignedToId !== existing.assignedToId) {
-        logAudit(
-          "lead",
-          id,
-          `TRV-${existing.leadNumber} • ${existing.name}`,
-          "Lead Reassigned",
-          `Assigned to ${getMemberName(updates.assignedToId)}.`,
-        );
-      } else if (activityTitle) {
-        logAudit(
-          "lead",
-          id,
-          `TRV-${existing.leadNumber} • ${existing.name}`,
-          activityTitle,
-          `Updated enquiry fields for ${existing.destination}.`,
-        );
-      }
-    }
-  };
-
-  const deleteLeads = (ids: string[]) => {
-    const idSet = new Set(ids);
-    setLeads((prev) => prev.filter((l) => !idSet.has(l.id)));
-    setTasks((prev) => prev.filter((t) => !t.leadId || !idSet.has(t.leadId)));
-    setConversations((prev) => prev.filter((c) => !idSet.has(c.leadId)));
-    setQuotations((prev) => prev.filter((q) => !idSet.has(q.leadId)));
-    logAudit("lead", ids.join(","), `${ids.length} Enquiry(s)`, "Leads Deleted", `Deleted ${ids.length} enquiry record(s).`);
-  };
-
-  const bulkUpdateLeadStatus = (ids: string[], status: LeadStatus) => {
-    const now = new Date().toISOString();
-    const idSet = new Set(ids);
-    setLeads((prev) =>
-      prev.map((lead) => {
-        if (!idSet.has(lead.id) || lead.status === status) return lead;
-        return {
-          ...lead,
-          status,
-          activities: [
-            {
-              id: `act-${Date.now()}-${lead.leadNumber}`,
-              type: status === "converted" ? "converted" : status === "lost" ? "lost" : "status_change",
-              title: "Bulk Status Update",
-              description: `Stage changed from ${getStageMeta(lead.status).label} to ${getStageMeta(status).label}`,
-              actor: actorName,
-              timestamp: now,
-            },
-            ...lead.activities,
-          ],
-        };
-      }),
-    );
-    logAudit(
-      "lead",
-      ids.join(","),
-      `${ids.length} Enquiry(s)`,
-      "Bulk Status Update",
-      `Moved ${ids.length} enquiries to ${getStageMeta(status).label}.`,
-    );
-  };
-
-  const bulkAssignLeads = (ids: string[], assignedToId: string | null) => {
-    const now = new Date().toISOString();
-    const idSet = new Set(ids);
-    const targetName = getMemberName(assignedToId);
-    setLeads((prev) =>
-      prev.map((lead) => {
-        if (!idSet.has(lead.id)) return lead;
-        return {
-          ...lead,
-          assignedToId,
-          activities: [
-            {
-              id: `act-${Date.now()}-${lead.leadNumber}`,
-              type: "assigned",
-              title: "Bulk Assignment",
-              description: `Assigned to ${targetName}`,
-              actor: actorName,
-              timestamp: now,
-            },
-            ...lead.activities,
-          ],
-        };
-      }),
-    );
-    logAudit(
-      "lead",
-      ids.join(","),
-      `${ids.length} Enquiry(s)`,
-      "Bulk Assignment",
-      `Assigned ${ids.length} enquiries to ${targetName}.`,
-    );
-  };
-
-  const addLeadNote = (leadId: string, text: string) => {
-    const now = new Date().toISOString();
-    const trimmed = text.trim();
-    if (!trimmed) return;
-
-    setLeads((prev) =>
-      prev.map((lead) => {
-        if (lead.id !== leadId) return lead;
-        return {
-          ...lead,
-          notes: [
-            {
-              id: `note-${Date.now()}`,
-              text: trimmed,
-              author: actorName,
-              createdAt: now,
-            },
-            ...lead.notes,
-          ],
-          activities: [
-            {
-              id: `act-${Date.now()}-nt`,
-              type: "note",
-              title: "Note Added",
-              description: trimmed,
-              actor: actorName,
-              timestamp: now,
-            },
-            ...lead.activities,
-          ],
-        };
-      }),
-    );
-  };
-
-  const addLeadInteraction = (
-    leadId: string,
-    type: Extract<ActivityType, "call" | "email" | "whatsapp" | "meeting">,
-    summary: string,
-  ) => {
-    const now = new Date().toISOString();
-    const labels: Record<typeof type, string> = {
-      call: "Phone Call Logged",
-      email: "Itinerary Email Sent",
-      whatsapp: "WhatsApp Discussion",
-      meeting: "Consultation / Video Call",
-    };
-
-    setLeads((prev) =>
-      prev.map((lead) => {
-        if (lead.id !== leadId) return lead;
-        return {
-          ...lead,
-          lastContactedAt: now,
-          status: lead.status === "new" ? "contacted" : lead.status,
-          activities: [
-            {
-              id: `act-${Date.now()}-int`,
-              type,
-              title: labels[type],
-              description: summary.trim(),
-              actor: actorName,
-              timestamp: now,
-            },
-            ...lead.activities,
-          ],
-        };
-      }),
-    );
-  };
-
-  const markLeadLost = (leadId: string, reason: string) => {
-    const now = new Date().toISOString();
-    const existing = leads.find((l) => l.id === leadId);
-    setLeads((prev) =>
-      prev.map((lead) => {
-        if (lead.id !== leadId) return lead;
-        return {
-          ...lead,
-          status: "lost",
-          lostReason: reason.trim() || "Marked as lost",
-          activities: [
-            {
-              id: `act-${Date.now()}-lost`,
-              type: "lost",
-              title: "Enquiry Marked Lost",
-              description: reason.trim() || "Trip closed lost.",
-              actor: actorName,
-              timestamp: now,
-            },
-            ...lead.activities,
-          ],
-        };
-      }),
-    );
-    if (existing) {
-      logAudit(
-        "lead",
-        leadId,
-        `TRV-${existing.leadNumber} • ${existing.name}`,
-        "Enquiry Marked Lost",
-        reason.trim() || "Closed lost.",
-      );
-    }
-  };
-
   const createLeadFromApi = async (input: NewLeadInput): Promise<Lead> => {
     try {
       const record = await apiPost<LeadApiRecord>("/leads/", {
@@ -1225,10 +1009,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const updateLeadFromApi = async (
-    id: string,
-    updates: Partial<Lead>,
-  ): Promise<void> => {
+  const updateLeadFromApi = async (id: string, updates: Partial<Lead>): Promise<void> => {
     const payload: Record<string, unknown> = { ...updates };
     delete payload.leadNumber;
     delete payload.campaignName;
@@ -1243,7 +1024,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     try {
       const record = await apiPatch<LeadApiRecord>(`/leads/${id}/`, payload);
       const updated = mapApiLead(record);
-      setLeads((previous) => previous.map((lead) => lead.id === id ? updated : lead));
+      setLeads((previous) => previous.map((lead) => (lead.id === id ? updated : lead)));
       setLeadError("");
     } catch (error) {
       setLeadError(getApiErrorMessage(error));
@@ -1278,19 +1059,38 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
   const bulkAssignLeadsFromApi = async (
     ids: string[],
     assignedToId: string | null,
-  ): Promise<void> => {
+  ): Promise<number> => {
+    if (ids.length === 0) return 0;
     try {
-      await Promise.all(
-        ids.map((id) =>
-          apiPost<LeadApiRecord>(`/leads/${id}/assign/`, { assignedToId }),
-        ),
-      );
+      let assignedCount = ids.length;
+      if (ids.length === 1) {
+        const updated = await apiPost<LeadApiRecord>(`/leads/${ids[0]}/assign/`, {
+          assignedToId,
+        });
+        const mapped = mapApiLead(updated);
+        setLeads((previous) =>
+          previous.map((lead) => (lead.id === mapped.id ? mapped : lead)),
+        );
+      } else {
+        const res = await apiPost<{
+          assignedCount: number;
+          changedCount: number;
+          leads: LeadApiRecord[];
+        }>("/leads/bulk-assign/", {
+          leadIds: ids,
+          assignedToId,
+        });
+        assignedCount = res.assignedCount ?? res.leads?.length ?? ids.length;
+      }
       await refreshLeads();
+      void refreshAuditLogs();
       setLeadError("");
+      return assignedCount;
     } catch (error) {
-      setLeadError(getApiErrorMessage(error));
+      const message = getApiErrorMessage(error);
+      setLeadError(message);
       await refreshLeads().catch(() => undefined);
-      throw error;
+      throw error instanceof Error ? error : new Error(message);
     }
   };
 
@@ -1304,7 +1104,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       await apiPost(`/leads/${leadId}/activities/`, { type, title, description });
       const record = await apiGet<LeadApiRecord>(`/leads/${leadId}/`);
       const updated = mapApiLead(record);
-      setLeads((previous) => previous.map((lead) => lead.id === leadId ? updated : lead));
+      setLeads((previous) => previous.map((lead) => (lead.id === leadId ? updated : lead)));
       setLeadError("");
     } catch (error) {
       setLeadError(getApiErrorMessage(error));
@@ -1339,669 +1139,409 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
-  // Tour Packages
-  const addPackage = (input: Omit<TourPackage, "id" | "bookingsCount">): TourPackage => {
-    const newPkg: TourPackage = {
-      id: `pkg-${Date.now()}`,
-      bookingsCount: 0,
-      ...input,
-    };
-    setPackages((prev) => [newPkg, ...prev]);
-    return newPkg;
+  // Packages
+  const syncPackageLeadOptions = (nextPackages: TourPackage[]) => {
+    setLeadOptions((prev) => ({
+      ...prev,
+      packages: nextPackages
+        .filter((p) => p.active)
+        .map((p) => ({ id: p.id, title: p.title })),
+    }));
   };
 
-  const updatePackage = (id: string, updates: Partial<TourPackage>) => {
-    setPackages((prev) => prev.map((p) => (p.id === id ? { ...p, ...updates } : p)));
+  const refreshPackages = async (): Promise<TourPackage[]> => {
+    const seq = ++packagesSyncSeq.current;
+    const pkgRecords = await fetchAllPages<Record<string, unknown>>("/packages/");
+    const mappedList = dedupeById(pkgRecords.map(mapApiPackage));
+    if (seq === packagesSyncSeq.current) {
+      setPackages(mappedList);
+      syncPackageLeadOptions(mappedList);
+    }
+    return mappedList;
+  };
+
+  const addPackage = async (
+    input: Omit<TourPackage, "id" | "bookingsCount">,
+  ): Promise<TourPackage> => {
+    const created = await apiPost<Record<string, unknown>>("/packages/", input);
+    const mapped = mapApiPackage(created);
+    packagesSyncSeq.current += 1;
+    setPackages((prev) => {
+      const next = dedupeById([mapped, ...prev]);
+      syncPackageLeadOptions(next);
+      return next;
+    });
+    void refreshPackages().catch(() => undefined);
+    return mapped;
+  };
+
+  const updatePackage = async (id: string, updates: Partial<TourPackage>): Promise<void> => {
+    const updated = await apiPatch<Record<string, unknown>>(`/packages/${id}/`, updates);
+    const mapped = mapApiPackage(updated);
+    packagesSyncSeq.current += 1;
+    setPackages((prev) => {
+      const next = dedupeById(prev.map((p) => (p.id === id ? mapped : p)));
+      syncPackageLeadOptions(next);
+      return next;
+    });
   };
 
   // Quotations
-  const addQuotation = (input: NewQuotationInput): Quotation => {
-    const now = new Date().toISOString();
-    const prefix = settings.taxConfig?.quotationPrefix || "QT";
-    const maxNum = quotations.reduce((m, q) => {
-      const n = parseInt(q.quoteNumber.replace(/\D/g, ""), 10) || 2000;
-      return Math.max(m, n);
-    }, 2000);
-    const quoteNumber = `${prefix}-${maxNum + 1}`;
-    const totalAmount = Math.max(
-      0,
-      input.baseAmount + input.flightAndTransfers + input.taxesAndFees - input.discount,
-    );
-
-    const newQuote: Quotation = {
-      id: `qt-${Date.now()}`,
-      quoteNumber,
+  const addQuotation = async (input: NewQuotationInput): Promise<Quotation> => {
+    const created = await apiPost<Record<string, unknown>>("/quotations/", {
       ...input,
-      totalAmount,
-      createdAt: now,
-    };
-
-    setQuotations((prev) => [newQuote, ...prev]);
-
-    if (input.leadId) {
-      setLeads((prev) =>
-        prev.map((lead) => {
-          if (lead.id !== input.leadId) return lead;
-          const nextStatus =
-            input.status === "Sent" &&
-            ["new", "contacted", "interested", "qualified"].includes(lead.status)
-              ? "proposal_sent"
-              : lead.status;
-          return {
-            ...lead,
-            status: nextStatus,
-            lastContactedAt: input.status === "Sent" ? now : lead.lastContactedAt,
-            activities: [
-              {
-                id: `act-${Date.now()}-qt`,
-                type: "quotation",
-                title: `Quotation ${quoteNumber} Created`,
-                description: `${input.packageTitle} for ${input.destination} (Total ₹${totalAmount.toLocaleString("en-IN")})`,
-                actor: actorName,
-                timestamp: now,
-              },
-              ...lead.activities,
-            ],
-          };
-        }),
-      );
-    }
-
-    logAudit(
-      "quotation",
-      newQuote.id,
-      `${quoteNumber} • ${newQuote.customerName}`,
-      "Quotation Created",
-      `${newQuote.packageTitle} (${newQuote.destination}) — Quoted ₹${totalAmount.toLocaleString("en-IN")}.`,
-    );
-
-    return newQuote;
+      customerId: input.customerId || null,
+      itineraryId: input.itineraryId || null,
+      packageId: input.packageId || null,
+      assignedToId: input.assignedToId || null,
+    });
+    const mapped = mapApiQuotation(created);
+    setQuotations((prev) => [mapped, ...prev]);
+    void refreshLeads().catch(() => undefined);
+    void refreshAuditLogs();
+    return mapped;
   };
 
-  const updateQuotation = (id: string, updates: Partial<Quotation>) => {
-    const existing = quotations.find((q) => q.id === id);
-    setQuotations((prev) =>
-      prev.map((q) => {
-        if (q.id !== id) return q;
-        const merged = { ...q, ...updates };
-        if (
-          updates.baseAmount !== undefined ||
-          updates.flightAndTransfers !== undefined ||
-          updates.taxesAndFees !== undefined ||
-          updates.discount !== undefined
-        ) {
-          merged.totalAmount = Math.max(
-            0,
-            merged.baseAmount +
-              merged.flightAndTransfers +
-              merged.taxesAndFees -
-              merged.discount,
-          );
-        }
-        return merged;
-      }),
-    );
-    if (existing) {
-      logAudit(
-        "quotation",
-        id,
-        `${existing.quoteNumber} • ${existing.customerName}`,
-        updates.status ? `Quotation ${updates.status}` : "Quotation Updated",
-        `Updated quotation details / pricing.`,
-      );
-    }
+  const reviseQuotation = async (
+    id: string,
+    updates: Partial<Quotation>,
+  ): Promise<Quotation> => {
+    const updated = await apiPost<Record<string, unknown>>(`/quotations/${id}/revise/`, updates);
+    const mapped = mapApiQuotation(updated);
+    setQuotations((prev) => prev.map((q) => (q.id === id ? mapped : q)));
+    void refreshAuditLogs();
+    return mapped;
   };
 
-  const deleteQuotation = (id: string) => {
-    const existing = quotations.find((q) => q.id === id);
+  const updateQuotation = async (id: string, updates: Partial<Quotation>): Promise<void> => {
+    let raw: Record<string, unknown>;
+    if (updates.status && Object.keys(updates).length === 1) {
+      raw = await apiPost<Record<string, unknown>>(`/quotations/${id}/status/`, {
+        status: updates.status,
+      });
+    } else {
+      raw = await apiPost<Record<string, unknown>>(`/quotations/${id}/revise/`, updates);
+    }
+    const mapped = mapApiQuotation(raw);
+    setQuotations((prev) => prev.map((q) => (q.id === id ? mapped : q)));
+    void refreshLeads().catch(() => undefined);
+    void refreshAuditLogs();
+  };
+
+  const deleteQuotation = async (id: string): Promise<void> => {
+    await apiDelete(`/quotations/${id}/`);
     setQuotations((prev) => prev.filter((q) => q.id !== id));
-    if (existing) {
-      logAudit(
-        "quotation",
-        id,
-        `${existing.quoteNumber} • ${existing.customerName}`,
-        "Quotation Deleted",
-        `Removed quotation ${existing.quoteNumber}.`,
-      );
-    }
+    void refreshAuditLogs();
   };
 
-  // Convert Enquiry / Quotation into Booking
-  const convertToBooking = (input: ConvertToBookingInput): Booking => {
-    const now = new Date().toISOString();
-    const maxNum = bookings.reduce((m, b) => {
-      const n = parseInt(b.bookingNumber.replace(/\D/g, ""), 10) || 3000;
-      return Math.max(m, n);
-    }, 3000);
-    const bookingNumber = `BK-${maxNum + 1}`;
+  const archiveQuotation = async (id: string): Promise<void> => {
+    await apiPost(`/quotations/${id}/archive/`, {});
+    setQuotations((prev) => prev.filter((q) => q.id !== id));
+    void refreshAuditLogs();
+  };
 
-    const matchedCust =
-      (input.customerId ? getCustomerById(input.customerId) : undefined) ||
-      findDuplicateCustomers({ phone: input.phone, email: input.email })[0];
-
-    const newBooking: Booking = {
-      id: `bk-${Date.now()}`,
-      bookingNumber,
+  // Bookings & Operations
+  const convertToBooking = async (input: ConvertToBookingInput): Promise<Booking> => {
+    const raw = await apiPost<Record<string, unknown>>("/bookings/", {
       ...input,
-      customerId: matchedCust?.id || input.customerId || null,
-      operations: input.operations || {
-        hotelConfirmationNo: "",
-        hotelStatus: "Pending",
-        roomType: "Deluxe Room",
-        mealPlan: "MAP",
-        transportVendor: "",
-        vehicleInfo: "Private AC Cab",
-        driverContact: "",
-        transportStatus: "Pending",
-        activitiesNote: input.specialRequests || "Standard sightseeing schedule",
-        activityStatus: "Pending",
-        operationalStatus: "Pre-Departure",
-        opsNotes: "",
-      },
-      paymentStatus: computePaymentStatus(input.totalAmount, input.paidAmount),
-      createdAt: now,
-    };
-
-    setBookings((prev) => [newBooking, ...prev]);
-
-    if (input.quotationId) {
-      setQuotations((prev) =>
-        prev.map((q) => (q.id === input.quotationId ? { ...q, status: "Accepted" } : q)),
-      );
-    }
-
-    if (input.leadId) {
-      const linkedLead = leads.find((l) => l.id === input.leadId);
-      setLeads((prev) =>
-        prev.map((lead) =>
-          lead.id === input.leadId
-            ? {
-                ...lead,
-                status: "converted",
-                lastContactedAt: now,
-                activities: [
-                  {
-                    id: `act-${Date.now()}-bk`,
-                    type: "booking",
-                    title: `Converted to Booking ${bookingNumber}`,
-                    description: `${input.destination} • ${input.packageTitle} (₹${input.totalAmount.toLocaleString("en-IN")})`,
-                    actor: actorName,
-                    timestamp: now,
-                  },
-                  ...lead.activities,
-                ],
-              }
-            : lead,
-        ),
-      );
-
-      if (linkedLead) {
-        setCampaigns((prev) =>
-          prev.map((c) =>
-            c.id === linkedLead.campaignId ? { ...c, conversions: c.conversions + 1 } : c,
-          ),
-        );
-        if (linkedLead.packageId) {
-          setPackages((prev) =>
-            prev.map((p) =>
-              p.id === linkedLead.packageId
-                ? { ...p, bookingsCount: p.bookingsCount + 1 }
-                : p,
-            ),
-          );
-        }
-      }
-    }
-
-    logAudit(
-      "booking",
-      newBooking.id,
-      `${bookingNumber} • ${newBooking.customerName}`,
-      "Booking Confirmed",
-      `${newBooking.destination} (${newBooking.travelStartDate} → ${newBooking.travelEndDate}), Total ₹${newBooking.totalAmount.toLocaleString("en-IN")}.`,
-    );
-
-    return newBooking;
+      leadId: input.leadId || null,
+      quotationId: input.quotationId || null,
+      customerId: input.customerId || null,
+      assignedToId: input.assignedToId || null,
+      opsAssigneeId: input.opsAssigneeId || null,
+    });
+    const mapped = mapApiBooking(raw);
+    setBookings((prev) => {
+      const exists = prev.some((b) => b.id === mapped.id);
+      return exists ? prev.map((b) => (b.id === mapped.id ? mapped : b)) : [mapped, ...prev];
+    });
+    await refreshAll().catch(() => undefined);
+    return mapped;
   };
 
-  const updateBooking = (id: string, updates: Partial<Booking>) => {
-    const existing = bookings.find((b) => b.id === id);
-    setBookings((prev) =>
-      prev.map((b) => {
-        if (b.id !== id) return b;
-        const next = { ...b, ...updates };
-        if (updates.paidAmount !== undefined || updates.totalAmount !== undefined) {
-          next.paymentStatus = computePaymentStatus(next.totalAmount, next.paidAmount);
-        }
-        return next;
-      }),
-    );
-    if (existing && updates.bookingStatus && updates.bookingStatus !== existing.bookingStatus) {
-      logAudit(
-        "booking",
-        id,
-        `${existing.bookingNumber} • ${existing.customerName}`,
-        "Booking Status Updated",
-        `Changed status from ${existing.bookingStatus} to ${updates.bookingStatus}.`,
-      );
-    }
+  const updateBooking = async (id: string, updates: Partial<Booking>): Promise<void> => {
+    const raw = await apiPatch<Record<string, unknown>>(`/bookings/${id}/`, updates);
+    const mapped = mapApiBooking(raw);
+    setBookings((prev) => prev.map((b) => (b.id === id ? mapped : b)));
   };
 
-  const updateBookingOperations = (
+  const updateBookingOperations = async (
     id: string,
     ops: BookingOperations,
     opsAssigneeId?: string | null,
-  ) => {
-    const existing = bookings.find((b) => b.id === id);
-    setBookings((prev) =>
-      prev.map((b) =>
-        b.id === id
-          ? {
-              ...b,
-              operations: ops,
-              opsAssigneeId: opsAssigneeId !== undefined ? opsAssigneeId : b.opsAssigneeId,
-            }
-          : b,
-      ),
-    );
-    if (existing) {
-      logAudit(
-        "booking",
-        id,
-        `${existing.bookingNumber} • ${existing.customerName}`,
-        "Booking Operations Updated",
-        `Ops: ${ops.operationalStatus} | Hotel: ${ops.hotelStatus}${
-          ops.hotelConfirmationNo ? ` (${ops.hotelConfirmationNo})` : ""
-        } | Transport: ${ops.transportStatus}.`,
-      );
-    }
+    bookingStatus?: BookingStatus,
+  ): Promise<void> => {
+    const raw = await apiPost<Record<string, unknown>>(`/bookings/${id}/operations/`, {
+      operations: ops,
+      opsAssigneeId,
+      bookingStatus,
+    });
+    const mapped = mapApiBooking(raw);
+    setBookings((prev) => prev.map((b) => (b.id === id ? mapped : b)));
+    void refreshAuditLogs();
   };
 
-  const recordBookingPayment = (id: string, amountAdded: number) => {
-    const existing = bookings.find((b) => b.id === id);
-    setBookings((prev) =>
-      prev.map((b) => {
-        if (b.id !== id) return b;
-        const paidAmount = Math.min(b.totalAmount, Math.max(0, b.paidAmount + amountAdded));
-        return {
-          ...b,
-          paidAmount,
-          paymentStatus: computePaymentStatus(b.totalAmount, paidAmount),
-        };
-      }),
+  const completeBooking = async (id: string): Promise<Booking> => {
+    const raw = await apiPost<Record<string, unknown>>(`/bookings/${id}/complete/`, {});
+    const mapped = mapApiBooking(raw);
+    setBookings((prev) => prev.map((b) => (b.id === id ? mapped : b)));
+    await refreshAll().catch(() => undefined);
+    return mapped;
+  };
+
+  const recordBookingPayment = async (id: string, amountAdded: number): Promise<void> => {
+    const res = await apiPost<{
+      booking: Record<string, unknown>;
+      invoice: Record<string, unknown>;
+    }>(`/bookings/${id}/record-payment/`, {
+      amount: amountAdded,
+      method: "Bank Transfer",
+    });
+    const mappedBooking = mapApiBooking(res.booking);
+    const mappedInvoice = mapApiInvoice(res.invoice);
+    setBookings((prev) => prev.map((b) => (b.id === id ? mappedBooking : b)));
+    setInvoices((prev) => {
+      const exists = prev.some((i) => i.id === mappedInvoice.id);
+      return exists
+        ? prev.map((i) => (i.id === mappedInvoice.id ? mappedInvoice : i))
+        : [mappedInvoice, ...prev];
+    });
+    void refreshAuditLogs();
+  };
+
+  const addBookingService = async (
+    input: BookingServiceMutationInput,
+  ): Promise<BookingServiceItem> => {
+    const raw = await apiPost<Record<string, unknown>>("/booking-services/", input);
+    const mapped = mapApiBookingService(raw);
+    const [refreshedBookings, refreshedPayables, refreshedSuppliers] = await Promise.all([
+      fetchAllPages<Record<string, unknown>>("/bookings/"),
+      user?.role !== "Sales Executive"
+        ? fetchAllPages<Record<string, unknown>>("/supplier-payables/").catch(() => [])
+        : Promise.resolve([]),
+      input.createSupplier
+        ? fetchAllPages<Record<string, unknown>>("/suppliers/").catch(() => [])
+        : Promise.resolve(null),
+    ]);
+    setBookings(refreshedBookings.map(mapApiBooking));
+    if (user?.role !== "Sales Executive") {
+      setSupplierPayables(refreshedPayables.map(mapApiSupplierPayable));
+    }
+    if (refreshedSuppliers) {
+      setSuppliers(refreshedSuppliers.map(mapApiSupplier));
+    }
+    void refreshAuditLogs();
+    return mapped;
+  };
+
+  const updateBookingService = async (
+    serviceId: string,
+    updates: Partial<BookingServiceMutationInput>,
+  ): Promise<BookingServiceItem> => {
+    const raw = await apiPatch<Record<string, unknown>>(
+      `/booking-services/${serviceId}/`,
+      updates,
     );
-    // Sync matching invoice if exists
-    const linkedInvoice = invoices.find((inv) => inv.bookingId === id);
-    if (linkedInvoice && amountAdded > 0) {
-      const nextPaid = Math.min(linkedInvoice.totalAmount, linkedInvoice.paidAmount + amountAdded);
-      const balanceDue = Math.max(0, linkedInvoice.totalAmount - nextPaid);
-      const receipt: PaymentReceipt = {
-        id: `rcp-${Date.now()}`,
-        receiptNumber: `RCP-${400 + linkedInvoice.receipts.length + 1}`,
-        amount: amountAdded,
-        date: new Date().toISOString().slice(0, 10),
-        method: "Bank Transfer",
-        reference: `BK-PAY-${Date.now().toString().slice(-5)}`,
-        recordedBy: actorName,
-      };
-      setInvoices((prev) =>
-        prev.map((inv) =>
-          inv.id === linkedInvoice.id
-            ? {
-                ...inv,
-                paidAmount: nextPaid,
-                balanceDue,
-                status: computeInvoiceStatus(inv.totalAmount, nextPaid, inv.dueDate),
-                receipts: [receipt, ...inv.receipts],
-              }
-            : inv,
-        ),
-      );
+    const mapped = mapApiBookingService(raw);
+    const [refreshedBookings, refreshedPayables, refreshedSuppliers] = await Promise.all([
+      fetchAllPages<Record<string, unknown>>("/bookings/"),
+      user?.role !== "Sales Executive"
+        ? fetchAllPages<Record<string, unknown>>("/supplier-payables/").catch(() => [])
+        : Promise.resolve([]),
+      updates.createSupplier
+        ? fetchAllPages<Record<string, unknown>>("/suppliers/").catch(() => [])
+        : Promise.resolve(null),
+    ]);
+    setBookings(refreshedBookings.map(mapApiBooking));
+    if (user?.role !== "Sales Executive") {
+      setSupplierPayables(refreshedPayables.map(mapApiSupplierPayable));
     }
-    if (existing) {
-      logAudit(
-        "payment",
-        id,
-        `${existing.bookingNumber} • ${existing.customerName}`,
-        "Booking Payment Recorded",
-        `Recorded payment of ₹${amountAdded.toLocaleString("en-IN")}.`,
-      );
+    if (refreshedSuppliers) {
+      setSuppliers(refreshedSuppliers.map(mapApiSupplier));
     }
+    void refreshAuditLogs();
+    return mapped;
+  };
+
+  const deleteBookingService = async (
+    serviceId: string,
+    bookingId: string,
+  ): Promise<void> => {
+    await apiDelete(`/booking-services/${serviceId}/`);
+    const refreshed = await apiGet<Record<string, unknown>>(`/bookings/${bookingId}/`);
+    setBookings((prev) =>
+      prev.map((b) => (b.id === bookingId ? mapApiBooking(refreshed) : b)),
+    );
+    if (user?.role !== "Sales Executive") {
+      const payables = await fetchAllPages<Record<string, unknown>>("/supplier-payables/").catch(
+        () => [],
+      );
+      setSupplierPayables(payables.map(mapApiSupplierPayable));
+    }
+    void refreshAuditLogs();
+  };
+
+  const recordSupplierPayment = async (
+    payableId: string,
+    amount: number,
+    method: PaymentMethod,
+    reference: string,
+    notes = "",
+  ): Promise<SupplierPayable> => {
+    const raw = await apiPost<Record<string, unknown>>(
+      `/supplier-payables/${payableId}/payments/`,
+      { amount, method, reference, notes },
+    );
+    const mapped = mapApiSupplierPayable(raw);
+    setSupplierPayables((prev) => prev.map((p) => (p.id === payableId ? mapped : p)));
+    const refreshedBookings = await fetchAllPages<Record<string, unknown>>("/bookings/");
+    setBookings(refreshedBookings.map(mapApiBooking));
+    void refreshAuditLogs();
+    return mapped;
+  };
+
+  const updateSupplierPayable = async (
+    payableId: string,
+    updates: {
+      payableAmount?: number;
+      dueDate?: string | null;
+      paymentTerms?: string;
+      notes?: string;
+    },
+  ): Promise<SupplierPayable> => {
+    const raw = await apiPatch<Record<string, unknown>>(
+      `/supplier-payables/${payableId}/`,
+      updates,
+    );
+    const mapped = mapApiSupplierPayable(raw);
+    setSupplierPayables((prev) => prev.map((p) => (p.id === payableId ? mapped : p)));
+    return mapped;
   };
 
   // Vouchers
-  const addVoucher = (
+  const addVoucher = async (
     input: Omit<Voucher, "id" | "voucherNumber" | "issuedAt" | "issuedBy">,
-  ): Voucher => {
-    const now = new Date().toISOString();
-    const prefix = settings.taxConfig?.voucherPrefix || "VCH";
-    const maxNum = vouchers.reduce((m, v) => {
-      const n = parseInt(v.voucherNumber.replace(/\D/g, ""), 10) || 4000;
-      return Math.max(m, n);
-    }, 4000);
-    const voucherNumber = `${prefix}-${maxNum + 1}`;
-    const created: Voucher = {
-      id: `vch-${Date.now()}-${Math.floor(Math.random() * 100)}`,
-      voucherNumber,
-      ...input,
-      issuedBy: actorName,
-      issuedAt: now,
-    };
+  ): Promise<Voucher> => {
+    const created = await apiPost<Voucher>("/vouchers/", input);
     setVouchers((prev) => [created, ...prev]);
-    logAudit(
-      "voucher",
-      created.id,
-      `${voucherNumber} • ${created.customerName}`,
-      `${created.type} Voucher Issued`,
-      `Issued for ${created.supplierName} (${created.bookingNumber}, Conf #${created.confirmationNumber || "TBD"}).`,
-    );
+    const refreshedBookings = await fetchAllPages<Record<string, unknown>>("/bookings/");
+    setBookings(refreshedBookings.map(mapApiBooking));
+    void refreshAuditLogs();
     return created;
   };
 
-  const generateDefaultVouchersForBooking = (booking: Booking): Voucher[] => {
-    const ops = booking.operations;
-    const hotelVoucher = addVoucher({
-      bookingId: booking.id,
-      bookingNumber: booking.bookingNumber,
-      type: "Hotel",
-      customerName: booking.customerName,
-      customerPhone: booking.phone,
-      destination: booking.destination,
-      supplierName: booking.hotelName,
-      confirmationNumber: ops?.hotelConfirmationNo || `HTL-${booking.bookingNumber.slice(-4)}`,
-      serviceDate: booking.travelStartDate,
-      endDate: booking.travelEndDate,
-      title: `${booking.packageTitle} — Hotel Stay`,
-      details: `${booking.adults} Adults${booking.children ? `, ${booking.children} Children` : ""} • ${
-        ops?.roomType || booking.hotelPreference
-      }`,
-      inclusionsOrMealPlan: `Meal Plan: ${ops?.mealPlan || "MAP"} (Breakfast & Dinner)`,
-      pickupOrCheckInInfo: "Check-in: 14:00 hrs | Check-out: 11:00 hrs",
-      emergencyContact: settings.company?.phone || "+91 22 4890 7200",
-      specialInstructions: booking.specialRequests || "Carry valid government photo ID.",
-    });
-
-    const transportVoucher = addVoucher({
-      bookingId: booking.id,
-      bookingNumber: booking.bookingNumber,
-      type: "Transport",
-      customerName: booking.customerName,
-      customerPhone: booking.phone,
-      destination: booking.destination,
-      supplierName: ops?.transportVendor || `${booking.destination} Approved Fleet Partner`,
-      confirmationNumber: `CAB-${booking.bookingNumber.slice(-4)}`,
-      serviceDate: booking.travelStartDate,
-      endDate: booking.travelEndDate,
-      title: `${booking.destination} Airport Transfers & Sightseeing Cab`,
-      details: ops?.vehicleInfo || "Private AC Innova / SUV",
-      inclusionsOrMealPlan: "Airport pickup/drop, toll, parking, driver allowance included",
-      pickupOrCheckInInfo: ops?.driverContact
-        ? `Driver / Dispatch: ${ops.driverContact}`
-        : `Meet ASL Airport Rep outside ${booking.destination} Arrivals`,
-      emergencyContact: settings.company?.phone || "+91 22 4890 7200",
-      specialInstructions: "Driver contact shared 12 hrs prior to arrival.",
-    });
-
-    updateBooking(booking.id, { bookingStatus: "Vouchers Issued" });
-    return [hotelVoucher, transportVoucher];
+  const generateDefaultVouchersForBooking = async (booking: Booking): Promise<Voucher[]> => {
+    const res = await apiPost<{
+      createdCount: number;
+      vouchers: Voucher[];
+      booking: Record<string, unknown>;
+    }>(`/bookings/${booking.id}/generate-vouchers/`, {});
+    const mappedBooking = mapApiBooking(res.booking);
+    setBookings((prev) => prev.map((b) => (b.id === booking.id ? mappedBooking : b)));
+    const allVouchers = await fetchAllPages<Voucher>("/vouchers/");
+    setVouchers(allVouchers);
+    void refreshAuditLogs();
+    return res.vouchers;
   };
 
-  const deleteVoucher = (id: string) => {
+  const deleteVoucher = async (id: string): Promise<void> => {
+    await apiDelete(`/vouchers/${id}/`);
     setVouchers((prev) => prev.filter((v) => v.id !== id));
   };
 
   // Invoices & Payments
-  const addInvoice = (
+  const createInvoiceFromBooking = async (
+    booking: Booking,
+    taxRate?: number,
+    dueDate?: string,
+  ): Promise<Invoice> => {
+    const res = await apiPost<{ created: boolean; invoice: Record<string, unknown> }>(
+      `/bookings/${booking.id}/create-invoice/`,
+      { taxRate, dueDate },
+    );
+    const mapped = mapApiInvoice(res.invoice);
+    setInvoices((prev) => {
+      const exists = prev.some((i) => i.id === mapped.id);
+      return exists ? prev.map((i) => (i.id === mapped.id ? mapped : i)) : [mapped, ...prev];
+    });
+    void refreshAuditLogs();
+    return mapped;
+  };
+
+  const addInvoice = async (
     input: Omit<
       Invoice,
       "id" | "invoiceNumber" | "paidAmount" | "balanceDue" | "status" | "receipts" | "createdAt"
     >,
-  ): Invoice => {
-    const now = new Date().toISOString();
-    const prefix = settings.taxConfig?.invoicePrefix || "INV";
-    const maxNum = invoices.reduce((m, inv) => {
-      const n = parseInt(inv.invoiceNumber.split("-").pop() || "1000", 10) || 1000;
-      return Math.max(m, n);
-    }, 1000);
-    const invoiceNumber = `${prefix}-2026-${maxNum + 1}`;
-
-    const linkedBooking = input.bookingId ? bookings.find((b) => b.id === input.bookingId) : undefined;
-    const paidAmount = linkedBooking ? Math.min(input.totalAmount, linkedBooking.paidAmount) : 0;
-    const balanceDue = Math.max(0, input.totalAmount - paidAmount);
-    const initialReceipts: PaymentReceipt[] =
-      paidAmount > 0
-        ? [
-            {
-              id: `rcp-${Date.now()}`,
-              receiptNumber: `RCP-${400 + invoices.length + 1}`,
-              amount: paidAmount,
-              date: now.slice(0, 10),
-              method: "Bank Transfer",
-              reference: `ADV-${linkedBooking?.bookingNumber || invoiceNumber}`,
-              recordedBy: actorName,
-            },
-          ]
-        : [];
-
-    const created: Invoice = {
-      id: `inv-${Date.now()}`,
-      invoiceNumber,
-      ...input,
-      paidAmount,
-      balanceDue,
-      status: computeInvoiceStatus(input.totalAmount, paidAmount, input.dueDate),
-      receipts: initialReceipts,
-      createdAt: now,
-    };
-
-    setInvoices((prev) => [created, ...prev]);
-    logAudit(
-      "invoice",
-      created.id,
-      `${invoiceNumber} • ${created.customerName}`,
-      "Invoice Generated",
-      `Issued for ${created.bookingNumber || "Direct Billing"} (Total ₹${created.totalAmount.toLocaleString("en-IN")}, GST ${created.taxRate}%).`,
-    );
-    return created;
+  ): Promise<Invoice> => {
+    const created = await apiPost<Record<string, unknown>>("/invoices/", input);
+    const mapped = mapApiInvoice(created);
+    setInvoices((prev) => [mapped, ...prev]);
+    void refreshAuditLogs();
+    return mapped;
   };
 
-  const createInvoiceFromBooking = (booking: Booking, taxRate?: number, dueDate?: string): Invoice => {
-    const existing = invoices.find((i) => i.bookingId === booking.id);
-    if (existing) return existing;
-    const gst = taxRate ?? settings.taxConfig?.defaultGstPercent ?? 5;
-    const subtotal = Math.round(booking.totalAmount / (1 + gst / 100));
-    const taxAmount = booking.totalAmount - subtotal;
-    return addInvoice({
-      bookingId: booking.id,
-      bookingNumber: booking.bookingNumber,
-      customerId: booking.customerId || null,
-      customerName: booking.customerName,
-      customerPhone: booking.phone,
-      customerEmail: booking.email,
-      billingCity: booking.departureCity,
-      customerGstin: "",
-      issueDate: new Date().toISOString().slice(0, 10),
-      dueDate: dueDate || new Date(Date.now() + 7 * 86400 * 1000).toISOString().slice(0, 10),
-      lineItems: [
-        {
-          description: `${booking.packageTitle} (${booking.destination}, ${booking.adults}A${
-            booking.children ? ` + ${booking.children}C` : ""
-          })`,
-          qty: 1,
-          rate: subtotal,
-          amount: subtotal,
-        },
-      ],
-      subtotal,
-      taxRate: gst,
-      taxAmount,
-      discount: 0,
-      totalAmount: booking.totalAmount,
-      notes: `Travel Dates: ${booking.travelStartDate} to ${booking.travelEndDate}. Hotel: ${booking.hotelName}.`,
-    });
-  };
-
-  const recordInvoicePayment = (
+  const recordInvoicePayment = async (
     invoiceId: string,
     amount: number,
     method: PaymentMethod,
     reference: string,
-  ) => {
-    const inv = invoices.find((i) => i.id === invoiceId);
-    if (!inv || amount <= 0) return;
-
-    const receipt: PaymentReceipt = {
-      id: `rcp-${Date.now()}`,
-      receiptNumber: `RCP-${400 + inv.receipts.length + invoices.length + 1}`,
+  ): Promise<void> => {
+    const raw = await apiPost<Record<string, unknown>>(`/invoices/${invoiceId}/payments/`, {
       amount,
-      date: new Date().toISOString().slice(0, 10),
       method,
-      reference: reference.trim() || `TXN${Date.now().toString().slice(-6)}`,
-      recordedBy: actorName,
-    };
-
-    const nextPaid = Math.min(inv.totalAmount, inv.paidAmount + amount);
-    const balanceDue = Math.max(0, inv.totalAmount - nextPaid);
-    const nextStatus = computeInvoiceStatus(inv.totalAmount, nextPaid, inv.dueDate);
-
-    setInvoices((prev) =>
-      prev.map((item) =>
-        item.id === invoiceId
-          ? {
-              ...item,
-              paidAmount: nextPaid,
-              balanceDue,
-              status: nextStatus,
-              receipts: [receipt, ...item.receipts],
-            }
-          : item,
-      ),
-    );
-
-    if (inv.bookingId) {
-      setBookings((prev) =>
-        prev.map((b) => {
-          if (b.id !== inv.bookingId) return b;
-          const bkPaid = Math.min(b.totalAmount, b.paidAmount + amount);
-          return {
-            ...b,
-            paidAmount: bkPaid,
-            paymentStatus: computePaymentStatus(b.totalAmount, bkPaid),
-          };
-        }),
-      );
-    }
-
-    logAudit(
-      "payment",
-      inv.id,
-      `${inv.invoiceNumber} • ${inv.customerName}`,
-      "Payment Receipt Recorded",
-      `Receipt ${receipt.receiptNumber}: ₹${amount.toLocaleString("en-IN")} via ${method} (Ref: ${receipt.reference}).`,
-    );
+      reference,
+    });
+    const mapped = mapApiInvoice(raw);
+    setInvoices((prev) => prev.map((inv) => (inv.id === invoiceId ? mapped : inv)));
+    const refreshedBookings = await fetchAllPages<Record<string, unknown>>("/bookings/");
+    setBookings(refreshedBookings.map(mapApiBooking));
+    void refreshAuditLogs();
   };
 
   // Tasks
-  const addTask = (input: NewTaskInput): Task => {
-    const now = new Date().toISOString();
-    const newTask: Task = {
-      id: `tsk-${Date.now()}`,
+  const addTask = async (input: NewTaskInput): Promise<Task> => {
+    const created = await apiPost<Task>("/tasks/", {
       ...input,
-      completed: false,
-      completedAt: null,
-      createdAt: now,
-    };
-    setTasks((prev) => [newTask, ...prev]);
+      dueDate: toApiDateTime(input.dueDate) || input.dueDate,
+    });
+    setTasks((prev) => [created, ...prev]);
+    return created;
+  };
 
-    if (input.leadId) {
-      setLeads((prev) =>
-        prev.map((lead) =>
-          lead.id === input.leadId
-            ? {
-                ...lead,
-                followUpDate: input.dueDate.slice(0, 10),
-                activities: [
-                  {
-                    id: `act-${Date.now()}-tsk`,
-                    type: "task",
-                    title: "Follow-up Scheduled",
-                    description: `${input.title} (Due ${input.dueDate.slice(0, 10)})`,
-                    actor: actorName,
-                    timestamp: now,
-                  },
-                  ...lead.activities,
-                ],
-              }
-            : lead,
-        ),
-      );
+  const updateTask = async (id: string, updates: Partial<Task>): Promise<void> => {
+    const payload = { ...updates };
+    if (payload.dueDate) {
+      payload.dueDate = toApiDateTime(payload.dueDate) || payload.dueDate;
     }
-
-    return newTask;
+    const updated = await apiPatch<Task>(`/tasks/${id}/`, payload);
+    setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)));
   };
 
-  const updateTask = (id: string, updates: Partial<Task>) => {
-    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, ...updates } : t)));
+  const toggleTaskComplete = async (id: string): Promise<void> => {
+    const updated = await apiPost<Task>(`/tasks/${id}/toggle/`, {});
+    setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)));
   };
 
-  const toggleTaskComplete = (id: string) => {
-    const now = new Date().toISOString();
-    const task = tasks.find((t) => t.id === id);
-    if (!task) return;
-    const nextCompleted = !task.completed;
-
-    setTasks((prev) =>
-      prev.map((t) =>
-        t.id === id
-          ? { ...t, completed: nextCompleted, completedAt: nextCompleted ? now : null }
-          : t,
-      ),
-    );
-
-    if (task.leadId && nextCompleted) {
-      setLeads((prev) =>
-        prev.map((lead) =>
-          lead.id === task.leadId
-            ? {
-                ...lead,
-                activities: [
-                  {
-                    id: `act-${Date.now()}-tcomp`,
-                    type: "task",
-                    title: "Follow-up Completed",
-                    description: task.title,
-                    actor: actorName,
-                    timestamp: now,
-                  },
-                  ...lead.activities,
-                ],
-              }
-            : lead,
-        ),
-      );
-    }
-  };
-
-  const deleteTask = (id: string) => {
+  const deleteTask = async (id: string): Promise<void> => {
+    await apiDelete(`/tasks/${id}/`);
     setTasks((prev) => prev.filter((t) => t.id !== id));
   };
 
-  // Inbox & WhatsApp
+  // Simulated Messaging Placeholders (Meta / WhatsApp APIs not integrated yet)
   const sendMessage = (conversationId: string, text: string) => {
     const trimmed = text.trim();
     if (!trimmed) return;
     const now = new Date().toISOString();
-    const conv = conversations.find((c) => c.id === conversationId);
-
     setConversations((prev) =>
-      prev.map((c) => {
-        if (c.id !== conversationId) return c;
+      prev.map((conv) => {
+        if (conv.id !== conversationId) return conv;
         return {
-          ...c,
+          ...conv,
           unreadCount: 0,
           lastMessageAt: now,
           messages: [
-            ...c.messages,
+            ...conv.messages,
             {
               id: `msg-${Date.now()}`,
               sender: "agent",
@@ -2014,36 +1554,13 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         };
       }),
     );
-
-    if (conv) {
-      setLeads((prev) =>
-        prev.map((lead) =>
-          lead.id === conv.leadId
-            ? {
-                ...lead,
-                lastContactedAt: now,
-                status: lead.status === "new" ? "contacted" : lead.status,
-                activities: [
-                  {
-                    id: `act-${Date.now()}-msg`,
-                    type: conv.channel === "WhatsApp" ? "whatsapp" : "email",
-                    title: `${conv.channel} Reply Sent`,
-                    description: trimmed,
-                    actor: actorName,
-                    timestamp: now,
-                  },
-                  ...lead.activities,
-                ],
-              }
-            : lead,
-        ),
-      );
-    }
   };
 
   const markConversationRead = (conversationId: string) => {
     setConversations((prev) =>
-      prev.map((c) => (c.id === conversationId ? { ...c, unreadCount: 0 } : c)),
+      prev.map((conv) =>
+        conv.id === conversationId ? { ...conv, unreadCount: 0 } : conv,
+      ),
     );
   };
 
@@ -2051,27 +1568,27 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     leadId: string,
     channel: Conversation["channel"],
   ): string => {
-    const existing = conversations.find((c) => c.leadId === leadId);
+    const existing = conversations.find((c) => c.leadId === leadId && c.channel === channel);
     if (existing) return existing.id;
-
-    const now = new Date().toISOString();
     const newId = `conv-${Date.now()}`;
-    const newConv: Conversation = {
-      id: newId,
-      leadId,
-      channel,
-      unreadCount: 0,
-      lastMessageAt: now,
-      messages: [],
-    };
-    setConversations((prev) => [newConv, ...prev]);
+    setConversations((prev) => [
+      {
+        id: newId,
+        leadId,
+        channel,
+        unreadCount: 0,
+        lastMessageAt: new Date().toISOString(),
+        messages: [],
+      },
+      ...prev,
+    ]);
     return newId;
   };
 
   const addWhatsAppTemplate = (input: Omit<WhatsAppTemplate, "id">): WhatsAppTemplate => {
-    const created: WhatsAppTemplate = { id: `tpl-${Date.now()}`, ...input };
-    setWhatsappTemplates((prev) => [created, ...prev]);
-    return created;
+    const tpl: WhatsAppTemplate = { id: `wt-${Date.now()}`, ...input };
+    setWhatsappTemplates((prev) => [tpl, ...prev]);
+    return tpl;
   };
 
   const deleteWhatsAppTemplate = (id: string) => {
@@ -2081,22 +1598,14 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
   const scheduleWhatsAppReminder = (
     input: Omit<WhatsAppReminder, "id" | "status" | "createdAt">,
   ): WhatsAppReminder => {
-    const now = new Date().toISOString();
-    const created: WhatsAppReminder = {
-      id: `rem-${Date.now()}`,
-      ...input,
+    const rem: WhatsAppReminder = {
+      id: `wr-${Date.now()}`,
       status: "Scheduled",
-      createdAt: now,
+      createdAt: new Date().toISOString(),
+      ...input,
     };
-    setWhatsappReminders((prev) => [created, ...prev]);
-    logAudit(
-      "whatsapp",
-      created.id,
-      `${created.customerName} (${created.scheduledFor})`,
-      "WhatsApp Reminder Scheduled",
-      `Template "${created.templateName}" scheduled for ${created.scheduledFor}.`,
-    );
-    return created;
+    setWhatsappReminders((prev) => [rem, ...prev]);
+    return rem;
   };
 
   const updateWhatsAppReminderStatus = (id: string, status: WhatsAppReminder["status"]) => {
@@ -2106,73 +1615,89 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
   };
 
   // Campaigns
-  const addCampaign = (input: Omit<Campaign, "id">): Campaign => {
-    const newCampaign: Campaign = {
-      id: `cmp-${Date.now()}`,
-      ...input,
-    };
-    setCampaigns((prev) => [newCampaign, ...prev]);
-    return newCampaign;
+  const addCampaign = async (input: Omit<Campaign, "id">): Promise<Campaign> => {
+    const created = await apiPost<Record<string, unknown>>("/campaigns/", input);
+    const mapped = mapApiCampaign(created);
+    setCampaigns((prev) => [mapped, ...prev]);
+    await refreshLeads().catch(() => undefined);
+    return mapped;
   };
 
-  const updateCampaign = (id: string, updates: Partial<Campaign>) => {
-    setCampaigns((prev) => prev.map((c) => (c.id === id ? { ...c, ...updates } : c)));
+  const updateCampaign = async (id: string, updates: Partial<Campaign>): Promise<void> => {
+    const updated = await apiPatch<Record<string, unknown>>(`/campaigns/${id}/`, updates);
+    const mapped = mapApiCampaign(updated);
+    setCampaigns((prev) => prev.map((c) => (c.id === id ? mapped : c)));
   };
 
   // Team
-  const addTeamMember = (
-    input: Omit<User, "id" | "joinedAt" | "avatarColor">,
-  ): User => {
-    const newMember: User = {
-      id: `usr-${Date.now()}`,
+  const addTeamMember = async (input: NewTeamMemberInput): Promise<User> => {
+    const created = await apiPost<ApiUser>("/team/", {
       ...input,
-      password: input.password || "Exec@123",
       avatarColor: AVATAR_PALETTE[teamMembers.length % AVATAR_PALETTE.length],
-      joinedAt: new Date().toISOString().slice(0, 10),
-    };
-    setTeamMembers((prev) => [...prev, newMember]);
-    return newMember;
+    });
+    const mapped = mapApiUser(created, teamMembers.length);
+    setTeamMembers((prev) => [...prev, mapped]);
+    await refreshLeads().catch(() => undefined);
+    void refreshAuditLogs();
+    return mapped;
   };
 
-  const updateTeamMember = (id: string, updates: Partial<User>) => {
-    setTeamMembers((prev) => prev.map((m) => (m.id === id ? { ...m, ...updates } : m)));
-    if (user && user.id === id) {
-      updateCurrentUser(updates);
+  const updateTeamMember = async (id: string, updates: Partial<User>): Promise<void> => {
+    const updated = await apiPatch<ApiUser>(`/team/${id}/`, updates);
+    const mapped = mapApiUser(updated);
+    setTeamMembers((prev) => prev.map((m) => (m.id === id ? mapped : m)));
+    if (user && id === user.id) {
+      updateCurrentUser(mapped);
     }
+    await refreshLeads().catch(() => undefined);
+    void refreshAuditLogs();
   };
 
-  const updateSettings = (updates: Partial<CrmSettings>) => {
-    setSettings((prev) => mergeSettings({ ...prev, ...updates }));
-    logAudit(
-      "settings",
-      "settings",
-      "Workspace Configuration",
-      "Settings Updated",
-      `Updated ${Object.keys(updates).join(", ")} configuration.`,
-    );
+  // Settings & Profile
+  const updateSettings = async (updates: Partial<CrmSettings>): Promise<void> => {
+    const updated = await apiPatch<Partial<CrmSettings>>("/settings/", updates);
+    setSettings(mergeSettings(updated));
+    void refreshAuditLogs();
+  };
+
+  const updateMyProfile = async (updates: {
+    name: string;
+    phone: string;
+    department: string;
+  }): Promise<void> => {
+    const updated = await apiPatch<ApiUser>("/auth/me/", updates);
+    const mapped = mapApiUser(updated);
+    updateCurrentUser(mapped);
+    setTeamMembers((prev) => prev.map((m) => (m.id === mapped.id ? mapped : m)));
+  };
+
+  const fetchReportsSummary = async (
+    days?: string,
+    source?: string,
+  ): Promise<ReportsSummaryResponse> => {
+    const params = new URLSearchParams();
+    if (days && days !== "all") params.set("days", days);
+    if (source && source !== "all") params.set("source", source);
+    const query = params.toString();
+    return apiGet<ReportsSummaryResponse>(`/reports/summary/${query ? `?${query}` : ""}`);
+  };
+
+  const logAudit = (
+    _entityType: AuditLogEntityType,
+    _entityId: string,
+    _entityLabel: string,
+    _action: string,
+    _details: string,
+  ) => {
+    void refreshAuditLogs();
   };
 
   const resetDemoData = () => {
-    clearCrmDataStorage();
-    void refreshLeads().catch(() => undefined);
-    setCustomers(INITIAL_CUSTOMERS);
-    setItineraries(INITIAL_ITINERARIES);
-    setSuppliers(INITIAL_SUPPLIERS);
-    setHotels(INITIAL_HOTELS);
-    setPackages(INITIAL_PACKAGES);
-    setQuotations(INITIAL_QUOTATIONS);
-    setBookings(INITIAL_BOOKINGS);
-    setVouchers(INITIAL_VOUCHERS);
-    setInvoices(INITIAL_INVOICES);
-    setTasks(INITIAL_TASKS);
-    setCampaigns(INITIAL_CAMPAIGNS);
-    setConversations(INITIAL_CONVERSATIONS);
-    setWhatsappTemplates(INITIAL_WHATSAPP_TEMPLATES);
-    setWhatsappReminders(INITIAL_WHATSAPP_REMINDERS);
-    setAuditLogs(INITIAL_AUDIT_LOGS);
-    setTeamMembers([]);
-    setSettings(INITIAL_SETTINGS);
+    void refreshAll().catch(() => undefined);
   };
+
+  // Ensure apiPut stays referenced cleanly if needed
+  void apiPut;
 
   return (
     <CrmContext.Provider
@@ -2180,8 +1705,10 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         leads,
         leadOptions,
         leadLoading,
+        crmLoading,
         leadError,
         refreshLeads,
+        refreshAll,
         customers,
         itineraries,
         suppliers,
@@ -2189,6 +1716,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         packages,
         quotations,
         bookings,
+        supplierPayables,
         vouchers,
         invoices,
         tasks,
@@ -2206,12 +1734,14 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         getCustomerById,
         getCustomerForLead,
         findDuplicateCustomers,
+        convertLeadToCustomer,
         addCustomer,
         updateCustomer,
         updateCustomerConsent,
         addItinerary,
         updateItinerary,
         deleteItinerary,
+        archiveItinerary,
         addSupplier,
         updateSupplier,
         addHotel,
@@ -2227,12 +1757,20 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         addPackage,
         updatePackage,
         addQuotation,
+        reviseQuotation,
         updateQuotation,
         deleteQuotation,
+        archiveQuotation,
         convertToBooking,
         updateBooking,
         updateBookingOperations,
+        completeBooking,
         recordBookingPayment,
+        addBookingService,
+        updateBookingService,
+        deleteBookingService,
+        recordSupplierPayment,
+        updateSupplierPayable,
         addVoucher,
         generateDefaultVouchersForBooking,
         deleteVoucher,
@@ -2255,6 +1793,8 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         addTeamMember,
         updateTeamMember,
         updateSettings,
+        updateMyProfile,
+        fetchReportsSummary,
         logAudit,
         resetDemoData,
       }}

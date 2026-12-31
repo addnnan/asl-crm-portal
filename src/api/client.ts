@@ -2,9 +2,10 @@ export interface ApiUser {
   id: string;
   name: string;
   email: string;
-  role: "Admin" | "Sales Manager" | "Sales Executive";
+  role: "Admin" | "Sales Manager" | "Sales Executive" | "Operations";
   phone: string;
   department: string;
+  officeId?: string;
   active: boolean;
   monthlyTarget: string;
   avatarColor: string;
@@ -51,16 +52,61 @@ export function setSessionUserHandler(handler: (user: ApiUser | null) => void) {
   onSessionUser = handler;
 }
 
-async function readResponse<T>(response: Response): Promise<T> {
+async function readResponse<T>(response: Response, path: string): Promise<T> {
+  const contentType = (response.headers.get("content-type") || "").toLowerCase();
   const text = await response.text();
-  const data = text ? JSON.parse(text) : null;
+  const trimmed = text.trim();
+
+  if (response.status === 204 || !trimmed) {
+    if (!response.ok) {
+      throw new ApiError(`Request failed (${response.status}) on ${path}.`, response.status, null);
+    }
+    return null as T;
+  }
+
+  const isJson = contentType.includes("application/json") || contentType.includes("+json");
+  if (!isJson) {
+    const titleMatch = trimmed.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const hint = titleMatch
+      ? titleMatch[1].replace(/\s+/g, " ").trim()
+      : trimmed.startsWith("<")
+        ? "HTML error response received"
+        : trimmed.slice(0, 120);
+    const shortType = contentType.split(";")[0] || "unknown content-type";
+    throw new ApiError(
+      `Unexpected ${shortType} response (${response.status}) from ${path}: ${hint}`,
+      response.status,
+      text,
+    );
+  }
+
+  let data: unknown;
+  try {
+    data = JSON.parse(trimmed);
+  } catch {
+    throw new ApiError(
+      `Invalid JSON response (${response.status}) from ${path}.`,
+      response.status,
+      text,
+    );
+  }
+
   if (!response.ok) {
-    const message =
-      typeof data === "object" && data && "detail" in data
-        ? String((data as { detail: unknown }).detail)
-        : `Request failed (${response.status}).`;
+    let message = `Request failed (${response.status}) on ${path}.`;
+    if (typeof data === "object" && data) {
+      const record = data as Record<string, unknown>;
+      if ("detail" in record && record.detail) {
+        message = String(record.detail);
+      } else {
+        const firstErr = Object.values(record).flatMap((v) => (Array.isArray(v) ? v : [v]))[0];
+        if (typeof firstErr === "string" && firstErr) {
+          message = firstErr;
+        }
+      }
+    }
     throw new ApiError(message, response.status, data);
   }
+
   return data as T;
 }
 
@@ -68,7 +114,7 @@ async function fetchCsrfToken(): Promise<string> {
   const response = await fetch(apiUrl("/auth/csrf/"), {
     credentials: "include",
   });
-  const data = await readResponse<{ csrfToken: string }>(response);
+  const data = await readResponse<{ csrfToken: string }>(response, "/auth/csrf/");
   csrfToken = data.csrfToken;
   return csrfToken;
 }
@@ -99,7 +145,7 @@ async function request<T>(
     const refreshed = await refreshSession();
     if (refreshed) return request<T>(path, init, false);
   }
-  return readResponse<T>(response);
+  return readResponse<T>(response, path);
 }
 
 async function refreshSession(): Promise<AuthResponse | null> {
@@ -159,10 +205,45 @@ export function apiPost<T>(path: string, data: unknown): Promise<T> {
   return request<T>(path, { method: "POST", body: JSON.stringify(data) });
 }
 
+export function apiPut<T>(path: string, data: unknown): Promise<T> {
+  return request<T>(path, { method: "PUT", body: JSON.stringify(data) });
+}
+
 export function apiPatch<T>(path: string, data: unknown): Promise<T> {
   return request<T>(path, { method: "PATCH", body: JSON.stringify(data) });
 }
 
 export function apiDelete(path: string): Promise<void> {
   return request<void>(path, { method: "DELETE" });
+}
+
+export async function apiFetchBlob(path: string, retryAfterRefresh = true): Promise<Blob> {
+  const headers = new Headers();
+  if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
+  const response = await fetch(apiUrl(path), {
+    method: "GET",
+    headers,
+    credentials: "include",
+  });
+  if (response.status === 401 && retryAfterRefresh && accessToken) {
+    const refreshed = await refreshSession();
+    if (refreshed) return apiFetchBlob(path, false);
+  }
+  if (!response.ok) {
+    throw new ApiError(`Failed to fetch document (${response.status}).`, response.status, null);
+  }
+  return response.blob();
+}
+
+export async function openAuthenticatedPdf(path: string, fallbackFilename: string): Promise<void> {
+  const blob = await apiFetchBlob(path);
+  const url = URL.createObjectURL(blob);
+  const win = window.open(url, "_blank");
+  if (!win) {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fallbackFilename;
+    a.click();
+  }
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

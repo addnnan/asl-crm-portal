@@ -36,7 +36,7 @@ const DashboardCharts = lazy(() =>
 );
 
 export default function DashboardPage() {
-  const { leads, bookings, quotations, teamMembers, settings } = useCrm();
+  const { leads, bookings, quotations, teamMembers, settings, leadLoading, leadError, refreshAll } = useCrm();
   const { user } = useAuth();
   const { globalUi } = useTheme();
   const isLoading = useSimulatedLoading(320);
@@ -113,7 +113,7 @@ export default function DashboardPage() {
       .sort((a, b) => b.convertedCount - a.convertedCount || b.assignedCount - a.assignedCount);
   }, [leads, teamMembers]);
 
-  if (isLoading) {
+  if (isLoading || leadLoading) {
     return (
       <div className="p-6 md:p-8 max-w-[1440px] mx-auto space-y-6">
         <div className="space-y-2">
@@ -131,6 +131,21 @@ export default function DashboardPage() {
 
   return (
     <div className="p-6 md:p-8 max-w-[1440px] mx-auto space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+      {leadError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+        >
+          <span>Failed to sync live CRM data from backend: {leadError}</span>
+          <button
+            type="button"
+            onClick={() => void refreshAll().catch(() => undefined)}
+            className="px-3 py-1 rounded border border-destructive/40 bg-background/60 text-xs font-medium hover:bg-background"
+          >
+            Retry
+          </button>
+        </div>
+      )}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold text-foreground tracking-tight">

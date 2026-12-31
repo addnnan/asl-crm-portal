@@ -43,19 +43,19 @@ import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { useToast } from "@/hooks/use-toast";
 
 const ROLE_MATRIX = [
-  { capability: "View Dashboard & Own Leads", admin: true, manager: true, exec: true },
-  { capability: "Create / Edit Leads & Log Notes", admin: true, manager: true, exec: true },
-  { capability: "Move Pipeline Stages & Inbox Replies", admin: true, manager: true, exec: true },
-  { capability: "Assign / Reassign Leads Across Team", admin: true, manager: true, exec: false },
-  { capability: "Manage Campaigns & Export Reports", admin: true, manager: true, exec: false },
-  { capability: "Bulk Delete Leads", admin: true, manager: false, exec: false },
-  { capability: "Add / Edit / Deactivate Team Members", admin: true, manager: false, exec: false },
-  { capability: "System & Integration Configuration", admin: true, manager: false, exec: false },
+  { capability: "View Dashboard & Assigned Records", admin: true, manager: true, exec: true, ops: true },
+  { capability: "Create / Edit Enquiries & Log Notes", admin: true, manager: true, exec: true, ops: false },
+  { capability: "Create Itineraries & Quotations", admin: true, manager: true, exec: true, ops: false },
+  { capability: "Assign / Reassign Leads Across Team", admin: true, manager: true, exec: false, ops: false },
+  { capability: "Manage Hotels, Suppliers, Booking Ops & Vouchers", admin: true, manager: true, exec: false, ops: true },
+  { capability: "Complete Trips & Update Guest History", admin: true, manager: true, exec: false, ops: true },
+  { capability: "Invoices, Payments & Reports Export", admin: true, manager: true, exec: true, ops: false },
+  { capability: "Team Members & Organization Settings", admin: true, manager: false, exec: false, ops: false },
 ];
 
 export default function SettingsPage() {
-  const { user, updateCurrentUser, hasPermission } = useAuth();
-  const { settings, updateSettings, updateTeamMember, resetDemoData } = useCrm();
+  const { user, hasPermission } = useAuth();
+  const { settings, updateSettings, updateMyProfile, resetDemoData } = useCrm();
   const { toast } = useToast();
 
   const isAdmin = hasPermission("manage_settings_system");
@@ -109,6 +109,43 @@ export default function SettingsPage() {
 
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
 
+  useEffect(() => {
+    setProfileName(user?.name || "");
+    setProfileEmail(user?.email || "");
+    setProfilePhone(user?.phone || "");
+    setProfileDept(user?.department || "");
+  }, [user]);
+
+  useEffect(() => {
+    setWorkspaceName(settings.workspaceName);
+    setCurrency(settings.currency);
+    setTimezone(settings.timezone);
+    setDefaultPageSize(String(settings.defaultPageSize));
+    setAutoAssign(settings.autoAssignNewLeads);
+    setFbPageName(settings.integrations.facebook.pageName);
+    setFbAdAccount(settings.integrations.facebook.adAccountId);
+    setWaBusinessName(settings.integrations.whatsapp.businessName);
+    setWaPhoneId(settings.integrations.whatsapp.phoneNumberId);
+    setCompanyName(settings.company?.companyName || "ASL Tours & Travels Pvt. Ltd.");
+    setCompanyTagline(settings.company?.tagline || "");
+    setCompanyGstin(settings.company?.gstin || "");
+    setCompanyPan(settings.company?.pan || "");
+    setCompanyEmail(settings.company?.email || "");
+    setCompanyPhone(settings.company?.phone || "");
+    setCompanyAddress(settings.company?.address || "");
+    setBankName(settings.company?.bankName || "");
+    setBankAccount(settings.company?.bankAccount || "");
+    setBankIfsc(settings.company?.bankIfsc || "");
+    setGstPct(String(settings.taxConfig?.defaultGstPercent ?? 5));
+    setTcsPct(String(settings.taxConfig?.tcsPercent ?? 5));
+    setQtPrefix(settings.taxConfig?.quotationPrefix || "QT");
+    setInvPrefix(settings.taxConfig?.invoicePrefix || "INV");
+    setVchPrefix(settings.taxConfig?.voucherPrefix || "VCH");
+    setQtTerms(settings.documentTemplates?.quotationTerms || "");
+    setVchTerms(settings.documentTemplates?.voucherTerms || "");
+    setInvTerms(settings.documentTemplates?.invoiceTerms || "");
+  }, [settings]);
+
   // Horizontal tabs scroll controls
   const tabsScrollRef = useRef<HTMLDivElement | null>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -140,52 +177,73 @@ export default function SettingsPage() {
     el.scrollBy({ left: direction === "left" ? -240 : 240, behavior: "smooth" });
   };
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
-    const updates = {
-      name: profileName.trim() || user.name,
-      email: profileEmail.trim() || user.email,
-      phone: profilePhone.trim(),
-      department: profileDept.trim(),
-    };
-    updateCurrentUser(updates);
-    updateTeamMember(user.id, updates);
-    toast({ title: "Profile settings saved" });
+    try {
+      await updateMyProfile({
+        name: profileName.trim() || user.name,
+        phone: profilePhone.trim(),
+        department: profileDept.trim(),
+      });
+      toast({ title: "Profile settings saved" });
+    } catch (error) {
+      toast({
+        title: "Profile save failed",
+        description: error instanceof Error ? error.message : "Could not save profile.",
+        variant: "destructive",
+      });
+    }
   };
 
-  const handleSaveGeneral = (e: React.FormEvent) => {
+  const handleSaveGeneral = async (e: React.FormEvent) => {
     e.preventDefault();
-    updateSettings({
-      workspaceName: workspaceName.trim() || "ClearSight CRM",
-      currency,
-      timezone,
-      defaultPageSize: Number(defaultPageSize) || 10,
-      autoAssignNewLeads: autoAssign,
-    });
-    toast({ title: "General CRM settings saved" });
+    try {
+      await updateSettings({
+        workspaceName: workspaceName.trim() || "ASL Tours & Travels",
+        currency,
+        timezone,
+        defaultPageSize: Number(defaultPageSize) || 10,
+        autoAssignNewLeads: autoAssign,
+      });
+      toast({ title: "General CRM settings saved" });
+    } catch (error) {
+      toast({
+        title: "Settings update failed",
+        description: error instanceof Error ? error.message : "Could not save settings.",
+        variant: "destructive",
+      });
+    }
   };
 
-  const handleSaveIntegrations = (e: React.FormEvent) => {
+  const handleSaveIntegrations = async (e: React.FormEvent) => {
     e.preventDefault();
-    updateSettings({
-      integrations: {
-        facebook: {
-          ...settings.integrations.facebook,
-          pageName: fbPageName,
-          adAccountId: fbAdAccount,
+    try {
+      await updateSettings({
+        integrations: {
+          facebook: {
+            ...settings.integrations.facebook,
+            pageName: fbPageName,
+            adAccountId: fbAdAccount,
+          },
+          whatsapp: {
+            ...settings.integrations.whatsapp,
+            businessName: waBusinessName,
+            phoneNumberId: waPhoneId,
+          },
         },
-        whatsapp: {
-          ...settings.integrations.whatsapp,
-          businessName: waBusinessName,
-          phoneNumberId: waPhoneId,
-        },
-      },
-    });
-    toast({
-      title: "Integration placeholders updated",
-      description: "Saved mock Facebook & WhatsApp connector settings locally.",
-    });
+      });
+      toast({
+        title: "Integration placeholders updated",
+        description: "Saved Facebook & WhatsApp connector metadata.",
+      });
+    } catch (error) {
+      toast({
+        title: "Settings update failed",
+        description: error instanceof Error ? error.message : "Could not save settings.",
+        variant: "destructive",
+      });
+    }
   };
 
   return (
@@ -202,10 +260,10 @@ export default function SettingsPage() {
           variant="outline"
           size="sm"
           onClick={() => setResetConfirmOpen(true)}
-          className="border-red-500/30 text-red-400 hover:bg-red-500/10"
+          className="border-border/60 text-foreground hover:bg-muted/40"
         >
           <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
-          Reset Demo Data
+          Sync Server Data
         </Button>
       </div>
 
@@ -567,7 +625,7 @@ export default function SettingsPage() {
             <CardHeader>
               <CardTitle>Team Roles & Permissions Matrix</CardTitle>
               <CardDescription>
-                Simulated frontend RBAC rules enforced across navigation and actions.
+                Server-enforced Django REST permissions across all CRM modules.
               </CardDescription>
             </CardHeader>
             <div className="overflow-x-auto">
@@ -578,6 +636,7 @@ export default function SettingsPage() {
                     <th className="px-5 py-3.5 font-medium text-center">Admin</th>
                     <th className="px-5 py-3.5 font-medium text-center">Sales Manager</th>
                     <th className="px-5 py-3.5 font-medium text-center">Sales Executive</th>
+                    <th className="px-5 py-3.5 font-medium text-center">Operations</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/50">
@@ -592,6 +651,9 @@ export default function SettingsPage() {
                       </td>
                       <td className="px-5 py-3 text-center font-mono text-xs">
                         {row.exec ? <span className="text-emerald-400">Yes</span> : "—"}
+                      </td>
+                      <td className="px-5 py-3 text-center font-mono text-xs">
+                        {row.ops ? <span className="text-emerald-400">Yes</span> : "—"}
                       </td>
                     </tr>
                   ))}
@@ -969,14 +1031,14 @@ export default function SettingsPage() {
       <ConfirmDialog
         open={resetConfirmOpen}
         onOpenChange={setResetConfirmOpen}
-        title="Reset all travel CRM demo data?"
-        description="This clears your LocalStorage edits and restores the original 48 travel enquiries, tour packages, quotations, bookings, conversations, and tasks."
-        confirmLabel="Reset Demo Data"
+        title="Refresh CRM data from server?"
+        description="Reloads all live enquiries, customers, itineraries, quotations, bookings, vouchers, invoices, and settings from the Django database."
+        confirmLabel="Sync Now"
         onConfirm={() => {
           resetDemoData();
           toast({
-            title: "Demo data restored",
-            description: "All leads, tasks, conversations, and settings were reset.",
+            title: "Synced with Django backend",
+            description: "All live records refreshed from the server.",
           });
         }}
       />

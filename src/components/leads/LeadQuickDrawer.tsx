@@ -39,6 +39,7 @@ import {
   SourceBadge,
   TripTypeBadge,
 } from "@/components/common/StatusBadge";
+import { ConvertToBookingModal } from "@/components/leads/ConvertToBookingModal";
 import { useToast } from "@/hooks/use-toast";
 
 interface LeadQuickDrawerProps {
@@ -52,6 +53,7 @@ export function LeadQuickDrawer({ lead, open, onOpenChange }: LeadQuickDrawerPro
   const { user } = useAuth();
   const { toast } = useToast();
   const [quickNote, setQuickNote] = useState("");
+  const [bookingModalOpen, setBookingModalOpen] = useState(false);
 
   if (!lead) return null;
   const activeMembers = leadOptions.assignees;
@@ -210,8 +212,7 @@ export function LeadQuickDrawer({ lead, open, onOpenChange }: LeadQuickDrawerPro
               {lead.status !== "converted" && (
                 <Button
                   className="w-full bg-emerald-600 hover:bg-emerald-500 text-white"
-                  disabled
-                  title="Booking API is part of a later milestone"
+                  onClick={() => setBookingModalOpen(true)}
                 >
                   <CheckCircle2 className="w-4 h-4 mr-1.5" />
                   Convert to Booking
@@ -228,6 +229,11 @@ export function LeadQuickDrawer({ lead, open, onOpenChange }: LeadQuickDrawerPro
         </SheetContent>
       </Sheet>
 
+      <ConvertToBookingModal
+        open={bookingModalOpen}
+        onOpenChange={setBookingModalOpen}
+        lead={lead}
+      />
     </>
   );
 }

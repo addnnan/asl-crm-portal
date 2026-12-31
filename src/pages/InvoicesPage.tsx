@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useCrm } from "@/context/CrmContext";
 import { useSimulatedLoading } from "@/hooks/useSimulatedLoading";
+import { openAuthenticatedPdf } from "@/api/client";
 import { Invoice, InvoiceStatus, PaymentMethod } from "@/types/crm";
 import { formatCurrency } from "@/utils/crmHelpers";
 import { Button } from "@/components/ui/button";
@@ -144,7 +145,7 @@ export default function InvoicesPage() {
     (Number(formSubtotal) || 0) + previewTax - (Number(formDiscount) || 0),
   );
 
-  const handleCreateInvoice = (e: React.FormEvent) => {
+  const handleCreateInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formCustomerName.trim() || !formDesc.trim()) return;
     const sub = Math.max(0, Number(formSubtotal) || 0);
@@ -153,46 +154,74 @@ export default function InvoicesPage() {
     const taxAmt = Math.round((sub * rate) / 100);
     const bk = formBookingId !== "none" ? bookings.find((b) => b.id === formBookingId) : undefined;
 
-    const created = addInvoice({
-      bookingId: bk?.id || null,
-      bookingNumber: bk?.bookingNumber || "DIRECT",
-      customerId: bk?.customerId || null,
-      customerName: formCustomerName.trim(),
-      customerPhone: formPhone.trim(),
-      customerEmail: formEmail.trim(),
-      billingCity: formCity.trim(),
-      customerGstin: formGstin.trim(),
-      issueDate: new Date().toISOString().slice(0, 10),
-      dueDate: formDueDate,
-      lineItems: [{ description: formDesc.trim(), qty: 1, rate: sub, amount: sub }],
-      subtotal: sub,
-      taxRate: rate,
-      taxAmount: taxAmt,
-      discount: disc,
-      totalAmount: Math.max(0, sub + taxAmt - disc),
-      notes: "Generated via ASL Billing Desk.",
-    });
+    try {
+      const created = await addInvoice({
+        bookingId: bk?.id || null,
+        bookingNumber: bk?.bookingNumber || "DIRECT",
+        customerId: bk?.customerId || null,
+        customerName: formCustomerName.trim(),
+        customerPhone: formPhone.trim(),
+        customerEmail: formEmail.trim(),
+        billingCity: formCity.trim(),
+        customerGstin: formGstin.trim(),
+        issueDate: new Date().toISOString().slice(0, 10),
+        dueDate: formDueDate,
+        lineItems: [{ description: formDesc.trim(), qty: 1, rate: sub, amount: sub }],
+        subtotal: sub,
+        taxRate: rate,
+        taxAmount: taxAmt,
+        discount: disc,
+        totalAmount: Math.max(0, sub + taxAmt - disc),
+        notes: "Generated via ASL Billing Desk.",
+      });
 
-    toast({
-      title: `Invoice ${created.invoiceNumber} created`,
-      description: `Total ${formatCurrency(created.totalAmount, settings.currency)}.`,
-    });
-    setCreateOpen(false);
+      toast({
+        title: `Invoice ${created.invoiceNumber} created`,
+        description: `Total ${formatCurrency(created.totalAmount, settings.currency)}.`,
+      });
+      setCreateOpen(false);
+    } catch (error) {
+      toast({
+        title: "Invoice creation failed",
+        description: error instanceof Error ? error.message : "Could not issue invoice.",
+        variant: "destructive",
+      });
+    }
   };
 
-  const handleSavePayment = (e: React.FormEvent) => {
+  const handleSavePayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!payInv) return;
     const amt = Number(payAmount) || 0;
     if (amt <= 0) return;
-    recordInvoicePayment(payInv.id, amt, payMethod, payRef);
-    toast({
-      title: "Payment receipt recorded",
-      description: `Recorded ${formatCurrency(amt, settings.currency)} against ${payInv.invoiceNumber}.`,
-    });
-    setPayInv(null);
-    setPayAmount("");
-    setPayRef("");
+    try {
+      await recordInvoicePayment(payInv.id, amt, payMethod, payRef);
+      toast({
+        title: "Payment receipt recorded",
+        description: `Recorded ${formatCurrency(amt, settings.currency)} against ${payInv.invoiceNumber}.`,
+      });
+      setPayInv(null);
+      setPayAmount("");
+      setPayRef("");
+    } catch (error) {
+      toast({
+        title: "Payment failed",
+        description: error instanceof Error ? error.message : "Could not record payment.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const handleDownloadInvoicePdf = async (inv: Invoice) => {
+    try {
+      await openAuthenticatedPdf(`/invoices/${inv.id}/pdf/`, `ASL-Invoice-${inv.invoiceNumber}.pdf`);
+    } catch (error) {
+      toast({
+        title: "Invoice PDF failed",
+        description: error instanceof Error ? error.message : "Could not download invoice PDF.",
+        variant: "destructive",
+      });
+    }
   };
 
   const activeDetailInv = detailInv
@@ -293,9 +322,17 @@ export default function InvoicesPage() {
             size="sm"
             variant="outline"
             className="h-8 text-xs"
-            onClick={() => {
-              const inv = createInvoiceFromBooking(unbilledBookings[0]);
-              toast({ title: `Generated ${inv.invoiceNumber}` });
+            onClick={async () => {
+              try {
+                const inv = await createInvoiceFromBooking(unbilledBookings[0]);
+                toast({ title: `Generated ${inv.invoiceNumber}` });
+              } catch (error) {
+                toast({
+                  title: "Invoice generation failed",
+                  description: error instanceof Error ? error.message : "Could not generate invoice.",
+                  variant: "destructive",
+                });
+              }
             }}
           >
             Generate Invoice for #{unbilledBookings[0].bookingNumber}
@@ -411,15 +448,7 @@ export default function InvoicesPage() {
                           variant="outline"
                           size="sm"
                           className="h-8 text-xs bg-background/60 border-border/60"
-                          onClick={async () => {
-                            const { exportInvoicePdf } = await import("@/utils/pdfExport");
-                            exportInvoicePdf({
-                              invoice: inv,
-                              currency: settings.currency,
-                              company: settings.company,
-                              terms: settings.documentTemplates?.invoiceTerms,
-                            });
-                          }}
+                          onClick={() => void handleDownloadInvoicePdf(inv)}
                         >
                           <Printer className="w-3.5 h-3.5 mr-1" />
                           PDF
@@ -655,15 +684,7 @@ export default function InvoicesPage() {
               <DialogFooter>
                 <Button
                   variant="outline"
-                  onClick={async () => {
-                    const { exportInvoicePdf } = await import("@/utils/pdfExport");
-                    exportInvoicePdf({
-                      invoice: activeDetailInv,
-                      currency: settings.currency,
-                      company: settings.company,
-                      terms: settings.documentTemplates?.invoiceTerms,
-                    });
-                  }}
+                  onClick={() => void handleDownloadInvoicePdf(activeDetailInv)}
                 >
                   <Printer className="w-4 h-4 mr-2" />
                   Print / Download PDF

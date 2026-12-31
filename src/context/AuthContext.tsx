@@ -9,7 +9,10 @@ export type Permission =
   | "manage_campaigns"
   | "bulk_delete_leads"
   | "assign_leads"
-  | "export_reports";
+  | "export_reports"
+  | "manage_operations"
+  | "manage_vouchers"
+  | "manage_sales";
 
 const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
   Admin: [
@@ -19,9 +22,20 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "bulk_delete_leads",
     "assign_leads",
     "export_reports",
+    "manage_operations",
+    "manage_vouchers",
+    "manage_sales",
   ],
-  "Sales Manager": ["manage_campaigns", "assign_leads", "export_reports"],
-  "Sales Executive": [],
+  "Sales Manager": [
+    "manage_campaigns",
+    "assign_leads",
+    "export_reports",
+    "manage_operations",
+    "manage_vouchers",
+    "manage_sales",
+  ],
+  "Sales Executive": ["manage_sales"],
+  Operations: ["manage_operations", "manage_vouchers"],
 };
 
 interface AuthContextValue {
@@ -62,7 +76,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
-    setSessionUserHandler((nextUser) => setUser(nextUser ? mapApiUser(nextUser) : null));
+    setSessionUserHandler((nextUser) => {
+      if (!nextUser) {
+        setUser(null);
+        return;
+      }
+      const mapped = mapApiUser(nextUser);
+      setUser((prev) => {
+        if (
+          prev &&
+          prev.id === mapped.id &&
+          prev.role === mapped.role &&
+          prev.name === mapped.name &&
+          prev.email === mapped.email &&
+          prev.phone === mapped.phone &&
+          prev.department === mapped.department &&
+          prev.officeId === mapped.officeId &&
+          prev.active === mapped.active &&
+          prev.monthlyTarget === mapped.monthlyTarget
+        ) {
+          return prev;
+        }
+        return mapped;
+      });
+    });
     restoreSession()
       .then((session) => setUser(session ? mapApiUser(session.user) : null))
       .catch((error: unknown) =>

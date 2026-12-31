@@ -124,7 +124,7 @@ export function LeadFormModal({
       budget: 110000,
       packageId: defaultPackageId || "none",
       source: manualSource,
-      campaignId: campaigns[0]?.id || "none",
+      campaignId: campaigns.find((campaign) => campaign.source === manualSource)?.id || "none",
       status: defaultStatus,
       priority: "medium",
       assignedToId: "unassigned",
@@ -178,11 +178,9 @@ export function LeadFormModal({
           hotelPreference: "4-Star",
           budget: 115000,
           packageId: defaultPackageId || "none",
-          source: manualSource,
+          source: manualSource || leadOptions.sources[0]?.label || "",
           campaignId:
-            campaigns.find((campaign) => campaign.source === manualSource)?.id ||
-            campaigns[0]?.id ||
-            "none",
+            campaigns.find((campaign) => campaign.source === manualSource)?.id || "none",
           status: defaultStatus,
           priority: "medium",
           assignedToId: activeReps[0]?.id || "unassigned",
@@ -496,7 +494,16 @@ export function LeadFormModal({
               <Label>Lead Source</Label>
               <Select
                 value={form.watch("source")}
-                onValueChange={(v) => form.setValue("source", v)}
+                onValueChange={(v) => {
+                  form.setValue("source", v);
+                  const currentCampaignId = form.getValues("campaignId");
+                  const stillValid = campaigns.some(
+                    (c) => c.id === currentCampaignId && c.source === v,
+                  );
+                  if (!stillValid) {
+                    form.setValue("campaignId", "none");
+                  }
+                }}
               >
                 <SelectTrigger className="bg-background/60">
                   <SelectValue />
